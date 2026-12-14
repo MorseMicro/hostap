@@ -13,6 +13,7 @@
 #include "common.h"
 #include "utils/eloop.h"
 #include "common/ieee802_11_defs.h"
+#include "common/ieee802_11_common.h"
 #include "common/gas.h"
 #include "common/wpa_ctrl.h"
 #include "rsn_supp/wpa.h"
@@ -168,8 +169,10 @@ static void gas_query_done(struct gas_query *gas,
 			   enum gas_query_result result)
 {
 	wpa_msg(gas->wpa_s, MSG_INFO, GAS_QUERY_DONE "addr=" MACSTR
-		" dialog_token=%u freq=%d status_code=%u result=%s",
+		" dialog_token=%u freq=%d chan=%d status_code=%u result=%s",
 		MAC2STR(query->addr), query->dialog_token, query->freq,
+		ieee80211_freq_to_display_chan(query->freq, query->freq_offset,
+					       gas->wpa_s->conf->country),
 		query->status_code, gas_result_txt(result));
 	if (gas->current == query)
 		gas->current = NULL;
@@ -256,7 +259,7 @@ static void gas_query_tx_status(struct wpa_supplicant *wpa_s,
 	int dur;
 
 	if (gas->current == NULL) {
-		wpa_printf(MSG_DEBUG, "GAS: Unexpected TX status: freq=%u"
+		wpa_printf(MSG_INFO, "GAS: Unexpected TX status: freq=%u"
 			   " freq_offset=%u dst=" MACSTR " result=%d"
 			   " - no query in progress",
 			   freq, freq_offset, MAC2STR(dst), result);
@@ -271,7 +274,7 @@ static void gas_query_tx_status(struct wpa_supplicant *wpa_s,
 		   freq, freq_offset, MAC2STR(dst), result, query,
 		   query->dialog_token, dur);
 	if (!ether_addr_equal(dst, query->addr)) {
-		wpa_printf(MSG_DEBUG, "GAS: TX status for unexpected destination");
+		wpa_printf(MSG_INFO, "GAS: TX status for unexpected destination");
 		return;
 	}
 	os_get_reltime(&query->last_oper);
@@ -280,7 +283,7 @@ static void gas_query_tx_status(struct wpa_supplicant *wpa_s,
 	    result == OFFCHANNEL_SEND_ACTION_NO_ACK) {
 		eloop_cancel_timeout(gas_query_timeout, gas, query);
 		if (result == OFFCHANNEL_SEND_ACTION_NO_ACK) {
-			wpa_printf(MSG_DEBUG, "GAS: No ACK to GAS request");
+			wpa_printf(MSG_INFO, "GAS: No ACK to GAS request");
 			eloop_register_timeout(0, 250000,
 					       gas_query_timeout, gas, query);
 		} else {
@@ -376,7 +379,7 @@ static void gas_query_rx_comeback_timeout(void *eloop_data, void *user_ctx)
 	struct gas_query_pending *query = user_ctx;
 	int dialog_token;
 
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_INFO,
 		   "GAS: No response to comeback request received (retry=%u)",
 		   query->retry);
 	if (gas->current != query || query->retry)
@@ -384,7 +387,7 @@ static void gas_query_rx_comeback_timeout(void *eloop_data, void *user_ctx)
 	dialog_token = gas_query_new_dialog_token(gas, query->addr);
 	if (dialog_token < 0)
 		return;
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_INFO,
 		   "GAS: Retry GAS query due to comeback response timeout");
 	query->retry = 1;
 	query->dialog_token = dialog_token;
@@ -404,7 +407,7 @@ static void gas_query_tx_comeback_timeout(void *eloop_data, void *user_ctx)
 	struct gas_query *gas = eloop_data;
 	struct gas_query_pending *query = user_ctx;
 
-	wpa_printf(MSG_DEBUG, "GAS: Comeback timeout for request to " MACSTR,
+	wpa_printf(MSG_INFO, "GAS: Comeback timeout for request to " MACSTR,
 		   MAC2STR(query->addr));
 	gas_query_tx_comeback_req(gas, query);
 }
@@ -499,10 +502,10 @@ static void gas_query_rx_comeback(struct gas_query *gas,
 	}
 
 	if (frag_id != query->next_frag_id) {
-		wpa_printf(MSG_DEBUG, "GAS: Unexpected frag_id in response "
+		wpa_printf(MSG_INFO, "GAS: Unexpected frag_id in response "
 			   "from " MACSTR, MAC2STR(query->addr));
 		if (frag_id + 1 == query->next_frag_id) {
-			wpa_printf(MSG_DEBUG, "GAS: Drop frame as possible "
+			wpa_printf(MSG_INFO, "GAS: Drop frame as possible "
 				   "retry of previous fragment");
 			return;
 		}
@@ -563,17 +566,19 @@ int gas_query_rx(struct gas_query *gas, const u8 *da, const u8 *sa,
 	prot = categ == WLAN_ACTION_PROTECTED_DUAL;
 	pmf = pmf_in_use(gas->wpa_s, sa);
 	if (prot && !pmf) {
-		wpa_printf(MSG_DEBUG, "GAS: Drop unexpected protected GAS frame when PMF is disabled");
+		wpa_printf(MSG_INFO,
+			   "GAS: Drop unexpected protected GAS frame when PMF is disabled");
 		return 0;
 	}
 	if (!prot && pmf) {
-		wpa_printf(MSG_DEBUG, "GAS: Drop unexpected unprotected GAS frame when PMF is enabled");
+		wpa_printf(MSG_INFO,
+			   "GAS: Drop unexpected unprotected GAS frame when PMF is enabled");
 		return 0;
 	}
 
 	query = gas_query_get_pending(gas, sa, dialog_token);
 	if (query == NULL) {
-		wpa_printf(MSG_DEBUG, "GAS: No pending query found for " MACSTR
+		wpa_printf(MSG_INFO, "GAS: No pending query found for " MACSTR
 			   " dialog token %u", MAC2STR(sa), dialog_token);
 		return -1;
 	}
@@ -582,14 +587,14 @@ int gas_query_rx(struct gas_query *gas, const u8 *da, const u8 *sa,
 		   ms_from_time(&query->last_oper), MAC2STR(sa));
 
 	if (query->wait_comeback && action == WLAN_PA_GAS_INITIAL_RESP) {
-		wpa_printf(MSG_DEBUG, "GAS: Unexpected initial response from "
+		wpa_printf(MSG_INFO, "GAS: Unexpected initial response from "
 			   MACSTR " dialog token %u when waiting for comeback "
 			   "response", MAC2STR(sa), dialog_token);
 		return 0;
 	}
 
 	if (!query->wait_comeback && action == WLAN_PA_GAS_COMEBACK_RESP) {
-		wpa_printf(MSG_DEBUG, "GAS: Unexpected comeback response from "
+		wpa_printf(MSG_INFO, "GAS: Unexpected comeback response from "
 			   MACSTR " dialog token %u when waiting for initial "
 			   "response", MAC2STR(sa), dialog_token);
 		return 0;
@@ -629,14 +634,14 @@ int gas_query_rx(struct gas_query *gas, const u8 *da, const u8 *sa,
 	adv_proto = pos;
 	left = data + len - adv_proto;
 	if (left < 2 || adv_proto[1] > left - 2) {
-		wpa_printf(MSG_DEBUG, "GAS: No room for Advertisement "
+		wpa_printf(MSG_INFO, "GAS: No room for Advertisement "
 			   "Protocol element in the response from " MACSTR,
 			   MAC2STR(sa));
 		return 0;
 	}
 
 	if (*adv_proto != WLAN_EID_ADV_PROTO) {
-		wpa_printf(MSG_DEBUG, "GAS: Unexpected Advertisement "
+		wpa_printf(MSG_INFO, "GAS: Unexpected Advertisement "
 			   "Protocol element ID %u in response from " MACSTR,
 			   *adv_proto, MAC2STR(sa));
 		return 0;
@@ -649,7 +654,7 @@ int gas_query_rx(struct gas_query *gas, const u8 *da, const u8 *sa,
 
 	/* Query Response Length */
 	if (pos + 2 > data + len) {
-		wpa_printf(MSG_DEBUG, "GAS: No room for GAS Response Length");
+		wpa_printf(MSG_INFO, "GAS: No room for GAS Response Length");
 		return 0;
 	}
 	resp_len = WPA_GET_LE16(pos);
@@ -657,13 +662,13 @@ int gas_query_rx(struct gas_query *gas, const u8 *da, const u8 *sa,
 
 	left = data + len - pos;
 	if (resp_len > left) {
-		wpa_printf(MSG_DEBUG, "GAS: Truncated Query Response in "
+		wpa_printf(MSG_INFO, "GAS: Truncated Query Response in "
 			   "response from " MACSTR, MAC2STR(sa));
 		return 0;
 	}
 
 	if (resp_len < left) {
-		wpa_printf(MSG_DEBUG, "GAS: Ignore %u octets of extra data "
+		wpa_printf(MSG_INFO, "GAS: Ignore %u octets of extra data "
 			   "after Query Response from " MACSTR,
 			   left - resp_len, MAC2STR(sa));
 	}
@@ -913,8 +918,10 @@ int gas_query_req(struct gas_query *gas, const u8 *dst, int freq, int freq_offse
 	*(wpabuf_mhead_u8(req) + 2) = dialog_token;
 
 	wpa_msg(gas->wpa_s, MSG_INFO, GAS_QUERY_START "addr=" MACSTR
-		" dialog_token=%u freq=%d",
-		MAC2STR(query->addr), query->dialog_token, query->freq);
+		" dialog_token=%u freq=%d chan=%d",
+		MAC2STR(query->addr), query->dialog_token, query->freq,
+		ieee80211_freq_to_display_chan(query->freq, query->freq_offset,
+					       gas->wpa_s->conf->country));
 
 	if (radio_add_work(gas->wpa_s, freq, freq_offset, "gas-query", 0, gas_query_start_cb,
 			   query) < 0) {

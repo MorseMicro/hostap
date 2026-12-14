@@ -344,9 +344,6 @@ struct wpa_global {
 #endif /* CONFIG_WIFI_DISPLAY */
 
 	struct psk_list_entry *add_psk; /* From group formation */
-#ifdef CONFIG_MORSE_STANDBY_MODE
-	char *standby_session_dir;
-#endif
 };
 
 
@@ -1591,6 +1588,18 @@ struct wpa_supplicant {
 	size_t dpp_last_ssid_len;
 	bool dpp_conf_backup_received;
 	bool dpp_pkex_wait_auth_req;
+	/* Session outcome logs for the phases that have no dpp_authentication
+	 * or dpp_pkex object of their own:
+	 *   dpp_pb_sess       - push button announce and discovery, before any
+	 *                       dpp_pkex object exists to own it
+	 *   dpp_handover_sess - the gap between a PKEX finishing and the
+	 *                       authentication that follows
+	 *   dpp_chirp_sess    - a presence announcement, before any Auth Req
+	 *                       arrives to take it over
+	 * See src/common/dpp_session.h. */
+	struct dpp_session dpp_pb_sess;
+	struct dpp_session dpp_handover_sess;
+	struct dpp_session dpp_chirp_sess;
 #ifdef CONFIG_DPP2
 	struct dpp_pfs *dpp_pfs;
 	int dpp_pfs_fallback;
@@ -1601,6 +1610,7 @@ struct wpa_supplicant {
 	int dpp_chirp_iter;
 	int dpp_chirp_round;
 	int dpp_chirp_scan_done;
+	int dpp_chirp_scan_retries;
 	int dpp_chirp_listen;
 	int dpp_chirp_listen_offset;
 	struct wpa_ssid *dpp_reconfig_ssid;
@@ -1623,7 +1633,6 @@ struct wpa_supplicant {
 	enum dpp_pb_discovery_round dpp_pb_discovery_round;
 	u8 dpp_pb_c_nonce[DPP_MAX_NONCE_LEN];
 	size_t dpp_pb_c_nonce_len;
-	bool dpp_pb_result_indicated;
 	struct os_reltime dpp_pb_announce_time;
 	struct dpp_pb_info dpp_pb[DPP_PB_INFO_COUNT];
 	u8 dpp_pb_resp_hash[SHA256_MAC_LEN];
@@ -1636,6 +1645,15 @@ struct wpa_supplicant {
 	char *dpp_groups_override;
 	unsigned int dpp_ignore_netaccesskey_mismatch:1;
 	unsigned int dpp_discard_public_action:1;
+	/* DPP fault injection: bitmaps of BIT(enum dpp_public_action_frame_type)
+	 * selecting which DPP frames each fault applies to. */
+	u32 dpp_test_tx_noack;
+	u32 dpp_test_tx_status_delay;
+	unsigned int dpp_test_tx_status_delay_ms;
+	struct wpabuf *dpp_test_tx_status_frame;
+	u8 dpp_test_tx_status_dst[ETH_ALEN];
+	enum offchannel_send_action_result dpp_test_tx_status_result;
+	bool dpp_test_tx_status_redelivering;
 #endif /* CONFIG_TESTING_OPTIONS */
 #endif /* CONFIG_DPP */
 
@@ -2053,7 +2071,7 @@ int get_shared_radio_freqs_data(struct wpa_supplicant *wpa_s,
 int get_shared_radio_freqs(struct wpa_supplicant *wpa_s,
 			   int *freq_array, unsigned int len,
 			   bool exclude_current);
-int disabled_freq(struct wpa_supplicant *wpa_s, int freq);
+int disabled_freq(struct wpa_supplicant *wpa_s, int freq, int freq_offset);
 
 void wpas_network_reenabled(void *eloop_ctx, void *timeout_ctx);
 

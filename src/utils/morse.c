@@ -176,6 +176,78 @@ static const struct s1g_ht_chan_pair s1g_ht_chan_pairs_default[] = {
 	{94, -1, -1},	/* unmapped */
 	{95, -1, -1},	/* unmapped */
 	{96, -1, -1},	/* unmapped */
+	{97, -1, -1},	/* unmapped */
+	{98, -1, -1},	/* unmapped */
+	{99, -1, -1},	/* unmapped */
+	{100, -1, -1},	/* unmapped */
+	{101, -1, -1},	/* unmapped */
+	{102, -1, -1},	/* unmapped */
+	{103, -1, -1},	/* unmapped */
+	{104, -1, -1},	/* unmapped */
+	{105, -1, -1},	/* unmapped */
+	{106, -1, -1},	/* unmapped */
+	{107, -1, -1},	/* unmapped */
+	{108, -1, -1},	/* unmapped */
+	{109, -1, -1},	/* unmapped */
+	{110, -1, -1},	/* unmapped */
+	{111, -1, -1},	/* unmapped */
+	{112, -1, -1},	/* unmapped */
+	{113, -1, -1},	/* unmapped */
+	{114, -1, -1},	/* unmapped */
+	{115, -1, -1},	/* unmapped */
+	{116, -1, -1},	/* unmapped */
+	{117, -1, -1},	/* unmapped */
+	{118, -1, -1},	/* unmapped */
+	{119, -1, -1},	/* unmapped */
+	{120, -1, -1},	/* unmapped */
+	{121, -1, -1},	/* unmapped */
+	{122, -1, -1},	/* unmapped */
+	{123, -1, -1},	/* unmapped */
+	{124, -1, -1},	/* unmapped */
+	{125, -1, -1},	/* unmapped */
+	{126, -1, -1},	/* unmapped */
+	{127, -1, -1},	/* unmapped */
+	{128, -1, -1},	/* unmapped */
+	{129, -1, -1},	/* unmapped */
+	{130, -1, -1},	/* unmapped */
+	{131, -1, -1},	/* unmapped */
+	{132, -1, -1},	/* unmapped */
+	{133, -1, -1},	/* unmapped */
+	{134, -1, -1},	/* unmapped */
+	{135, -1, -1},	/* unmapped */
+	{136, -1, -1},	/* unmapped */
+	{137, -1, -1},	/* unmapped */
+	{138, -1, -1},	/* unmapped */
+	{139, -1, -1},	/* unmapped */
+	{140, -1, -1},	/* unmapped */
+	{141, -1, -1},	/* unmapped */
+	{142, -1, -1},	/* unmapped */
+	{143, -1, -1},	/* unmapped */
+	{144, -1, -1},	/* unmapped */
+	{145, -1, -1},	/* unmapped */
+	{146, -1, -1},	/* unmapped */
+	{147, -1, -1},	/* unmapped */
+	{148, -1, -1},	/* unmapped */
+	{149, -1, -1},	/* unmapped */
+	{150, -1, -1},	/* unmapped */
+	{151, -1, -1},	/* unmapped */
+	{152, -1, -1},	/* unmapped */
+	{153, -1, -1},	/* unmapped */
+	{154, -1, -1},	/* unmapped */
+	{155, -1, -1},	/* unmapped */
+	{156, -1, -1},	/* unmapped */
+	{157, -1, -1},	/* unmapped */
+	{158, -1, -1},	/* unmapped */
+	{159, -1, -1},	/* unmapped */
+	{160, -1, -1},	/* unmapped */
+	{161, -1, -1},	/* unmapped */
+	{162, -1, -1},	/* unmapped */
+	{163, -1, -1},	/* unmapped */
+	{164, -1, -1},	/* unmapped */
+	{165, -1, -1},	/* unmapped */
+	{166, -1, -1},	/* unmapped */
+	{167, -1, -1},	/* unmapped */
+	{168, -1, -1},	/* unmapped */
 };
 S1G_CHAN_PAIRS_ASSERT_SIZE(s1g_ht_chan_pairs_default);
 
@@ -280,6 +352,78 @@ static const struct s1g_ht_chan_pair s1g_ht_chan_pairs_au[] = {
 	{94, -1, -1},	/* unmapped */
 	{95, -1, -1},	/* unmapped */
 	{96, -1, -1},	/* unmapped */
+	{97, -1, -1},	/* unmapped */
+	{98, -1, -1},	/* unmapped */
+	{99, -1, -1},	/* unmapped */
+	{100, -1, -1},	/* unmapped */
+	{101, -1, -1},	/* unmapped */
+	{102, -1, -1},	/* unmapped */
+	{103, -1, -1},	/* unmapped */
+	{104, -1, -1},	/* unmapped */
+	{105, -1, -1},	/* unmapped */
+	{106, -1, -1},	/* unmapped */
+	{107, -1, -1},	/* unmapped */
+	{108, -1, -1},	/* unmapped */
+	{109, -1, -1},	/* unmapped */
+	{110, -1, -1},	/* unmapped */
+	{111, -1, -1},	/* unmapped */
+	{112, -1, -1},	/* unmapped */
+	{113, -1, -1},	/* unmapped */
+	{114, -1, -1},	/* unmapped */
+	{115, -1, -1},	/* unmapped */
+	{116, -1, -1},	/* unmapped */
+	{117, -1, -1},	/* unmapped */
+	{118, -1, -1},	/* unmapped */
+	{119, -1, -1},	/* unmapped */
+	{120, -1, -1},	/* unmapped */
+	{121, -1, -1},	/* unmapped */
+	{122, -1, -1},	/* unmapped */
+	{123, -1, -1},	/* unmapped */
+	{124, -1, -1},	/* unmapped */
+	{125, -1, -1},	/* unmapped */
+	{126, -1, -1},	/* unmapped */
+	{127, -1, -1},	/* unmapped */
+	{128, -1, -1},	/* unmapped */
+	{129, -1, -1},	/* unmapped */
+	{130, -1, -1},	/* unmapped */
+	{131, -1, -1},	/* unmapped */
+	{132, -1, -1},	/* unmapped */
+	{133, -1, -1},	/* unmapped */
+	{134, -1, -1},	/* unmapped */
+	{135, -1, -1},	/* unmapped */
+	{136, -1, -1},	/* unmapped */
+	{137, -1, -1},	/* unmapped */
+	{138, -1, -1},	/* unmapped */
+	{139, -1, -1},	/* unmapped */
+	{140, -1, -1},	/* unmapped */
+	{141, -1, -1},	/* unmapped */
+	{142, -1, -1},	/* unmapped */
+	{143, -1, -1},	/* unmapped */
+	{144, -1, -1},	/* unmapped */
+	{145, -1, -1},	/* unmapped */
+	{146, -1, -1},	/* unmapped */
+	{147, -1, -1},	/* unmapped */
+	{148, -1, -1},	/* unmapped */
+	{149, -1, -1},	/* unmapped */
+	{150, -1, -1},	/* unmapped */
+	{151, -1, -1},	/* unmapped */
+	{152, -1, -1},	/* unmapped */
+	{153, -1, -1},	/* unmapped */
+	{154, -1, -1},	/* unmapped */
+	{155, -1, -1},	/* unmapped */
+	{156, -1, -1},	/* unmapped */
+	{157, -1, -1},	/* unmapped */
+	{158, -1, -1},	/* unmapped */
+	{159, -1, -1},	/* unmapped */
+	{160, -1, -1},	/* unmapped */
+	{161, -1, -1},	/* unmapped */
+	{162, -1, -1},	/* unmapped */
+	{163, -1, -1},	/* unmapped */
+	{164, -1, -1},	/* unmapped */
+	{165, -1, -1},	/* unmapped */
+	{166, -1, -1},	/* unmapped */
+	{167, -1, -1},	/* unmapped */
+	{168, -1, -1},	/* unmapped */
 };
 S1G_CHAN_PAIRS_ASSERT_SIZE(s1g_ht_chan_pairs_au);
 
@@ -383,6 +527,78 @@ static const struct s1g_ht_chan_pair s1g_ht_chan_pairs_au_2024[] = {
 	{94, -1, -1},	/* unmapped */
 	{95, -1, -1},	/* unmapped */
 	{96, -1, -1},	/* unmapped */
+	{97, -1, -1},	/* unmapped */
+	{98, -1, -1},	/* unmapped */
+	{99, -1, -1},	/* unmapped */
+	{100, -1, -1},	/* unmapped */
+	{101, -1, -1},	/* unmapped */
+	{102, -1, -1},	/* unmapped */
+	{103, -1, -1},	/* unmapped */
+	{104, -1, -1},	/* unmapped */
+	{105, -1, -1},	/* unmapped */
+	{106, -1, -1},	/* unmapped */
+	{107, -1, -1},	/* unmapped */
+	{108, -1, -1},	/* unmapped */
+	{109, -1, -1},	/* unmapped */
+	{110, -1, -1},	/* unmapped */
+	{111, -1, -1},	/* unmapped */
+	{112, -1, -1},	/* unmapped */
+	{113, -1, -1},	/* unmapped */
+	{114, -1, -1},	/* unmapped */
+	{115, -1, -1},	/* unmapped */
+	{116, -1, -1},	/* unmapped */
+	{117, -1, -1},	/* unmapped */
+	{118, -1, -1},	/* unmapped */
+	{119, -1, -1},	/* unmapped */
+	{120, -1, -1},	/* unmapped */
+	{121, -1, -1},	/* unmapped */
+	{122, -1, -1},	/* unmapped */
+	{123, -1, -1},	/* unmapped */
+	{124, -1, -1},	/* unmapped */
+	{125, -1, -1},	/* unmapped */
+	{126, -1, -1},	/* unmapped */
+	{127, -1, -1},	/* unmapped */
+	{128, -1, -1},	/* unmapped */
+	{129, -1, -1},	/* unmapped */
+	{130, -1, -1},	/* unmapped */
+	{131, -1, -1},	/* unmapped */
+	{132, -1, -1},	/* unmapped */
+	{133, -1, -1},	/* unmapped */
+	{134, -1, -1},	/* unmapped */
+	{135, -1, -1},	/* unmapped */
+	{136, -1, -1},	/* unmapped */
+	{137, -1, -1},	/* unmapped */
+	{138, -1, -1},	/* unmapped */
+	{139, -1, -1},	/* unmapped */
+	{140, -1, -1},	/* unmapped */
+	{141, -1, -1},	/* unmapped */
+	{142, -1, -1},	/* unmapped */
+	{143, -1, -1},	/* unmapped */
+	{144, -1, -1},	/* unmapped */
+	{145, -1, -1},	/* unmapped */
+	{146, -1, -1},	/* unmapped */
+	{147, -1, -1},	/* unmapped */
+	{148, -1, -1},	/* unmapped */
+	{149, -1, -1},	/* unmapped */
+	{150, -1, -1},	/* unmapped */
+	{151, -1, -1},	/* unmapped */
+	{152, -1, -1},	/* unmapped */
+	{153, -1, -1},	/* unmapped */
+	{154, -1, -1},	/* unmapped */
+	{155, -1, -1},	/* unmapped */
+	{156, -1, -1},	/* unmapped */
+	{157, -1, -1},	/* unmapped */
+	{158, -1, -1},	/* unmapped */
+	{159, -1, -1},	/* unmapped */
+	{160, -1, -1},	/* unmapped */
+	{161, -1, -1},	/* unmapped */
+	{162, -1, -1},	/* unmapped */
+	{163, -1, -1},	/* unmapped */
+	{164, -1, -1},	/* unmapped */
+	{165, -1, -1},	/* unmapped */
+	{166, -1, -1},	/* unmapped */
+	{167, -1, -1},	/* unmapped */
+	{168, -1, -1},	/* unmapped */
 };
 S1G_CHAN_PAIRS_ASSERT_SIZE(s1g_ht_chan_pairs_au_2024);
 
@@ -487,6 +703,78 @@ static const struct s1g_ht_chan_pair s1g_ht_chan_pairs_jp[] = {
 	{94, 149, 1},
 	{95, 151, 2},
 	{96, 153, 1},
+	{97, -1, -1},	/* unmapped */
+	{98, -1, -1},	/* unmapped */
+	{99, -1, -1},	/* unmapped */
+	{100, -1, -1},	/* unmapped */
+	{101, -1, -1},	/* unmapped */
+	{102, -1, -1},	/* unmapped */
+	{103, -1, -1},	/* unmapped */
+	{104, -1, -1},	/* unmapped */
+	{105, -1, -1},	/* unmapped */
+	{106, -1, -1},	/* unmapped */
+	{107, -1, -1},	/* unmapped */
+	{108, -1, -1},	/* unmapped */
+	{109, -1, -1},	/* unmapped */
+	{110, -1, -1},	/* unmapped */
+	{111, -1, -1},	/* unmapped */
+	{112, -1, -1},	/* unmapped */
+	{113, -1, -1},	/* unmapped */
+	{114, -1, -1},	/* unmapped */
+	{115, -1, -1},	/* unmapped */
+	{116, -1, -1},	/* unmapped */
+	{117, -1, -1},	/* unmapped */
+	{118, -1, -1},	/* unmapped */
+	{119, -1, -1},	/* unmapped */
+	{120, -1, -1},	/* unmapped */
+	{121, -1, -1},	/* unmapped */
+	{122, -1, -1},	/* unmapped */
+	{123, -1, -1},	/* unmapped */
+	{124, -1, -1},	/* unmapped */
+	{125, -1, -1},	/* unmapped */
+	{126, -1, -1},	/* unmapped */
+	{127, -1, -1},	/* unmapped */
+	{128, -1, -1},	/* unmapped */
+	{129, -1, -1},	/* unmapped */
+	{130, -1, -1},	/* unmapped */
+	{131, -1, -1},	/* unmapped */
+	{132, -1, -1},	/* unmapped */
+	{133, -1, -1},	/* unmapped */
+	{134, -1, -1},	/* unmapped */
+	{135, -1, -1},	/* unmapped */
+	{136, -1, -1},	/* unmapped */
+	{137, -1, -1},	/* unmapped */
+	{138, -1, -1},	/* unmapped */
+	{139, -1, -1},	/* unmapped */
+	{140, -1, -1},	/* unmapped */
+	{141, -1, -1},	/* unmapped */
+	{142, -1, -1},	/* unmapped */
+	{143, -1, -1},	/* unmapped */
+	{144, -1, -1},	/* unmapped */
+	{145, -1, -1},	/* unmapped */
+	{146, -1, -1},	/* unmapped */
+	{147, -1, -1},	/* unmapped */
+	{148, -1, -1},	/* unmapped */
+	{149, -1, -1},	/* unmapped */
+	{150, -1, -1},	/* unmapped */
+	{151, -1, -1},	/* unmapped */
+	{152, -1, -1},	/* unmapped */
+	{153, -1, -1},	/* unmapped */
+	{154, -1, -1},	/* unmapped */
+	{155, -1, -1},	/* unmapped */
+	{156, -1, -1},	/* unmapped */
+	{157, -1, -1},	/* unmapped */
+	{158, -1, -1},	/* unmapped */
+	{159, -1, -1},	/* unmapped */
+	{160, -1, -1},	/* unmapped */
+	{161, -1, -1},	/* unmapped */
+	{162, -1, -1},	/* unmapped */
+	{163, -1, -1},	/* unmapped */
+	{164, -1, -1},	/* unmapped */
+	{165, -1, -1},	/* unmapped */
+	{166, -1, -1},	/* unmapped */
+	{167, -1, -1},	/* unmapped */
+	{168, -1, -1},	/* unmapped */
 };
 S1G_CHAN_PAIRS_ASSERT_SIZE(s1g_ht_chan_pairs_jp);
 
@@ -590,6 +878,78 @@ static const struct s1g_ht_chan_pair s1g_ht_chan_pairs_kr[] = {
 	{94, -1, -1},	/* unmapped */
 	{95, -1, -1},	/* unmapped */
 	{96, -1, -1},	/* unmapped */
+	{97, -1, -1},	/* unmapped */
+	{98, -1, -1},	/* unmapped */
+	{99, -1, -1},	/* unmapped */
+	{100, -1, -1},	/* unmapped */
+	{101, -1, -1},	/* unmapped */
+	{102, -1, -1},	/* unmapped */
+	{103, -1, -1},	/* unmapped */
+	{104, -1, -1},	/* unmapped */
+	{105, -1, -1},	/* unmapped */
+	{106, -1, -1},	/* unmapped */
+	{107, -1, -1},	/* unmapped */
+	{108, -1, -1},	/* unmapped */
+	{109, -1, -1},	/* unmapped */
+	{110, -1, -1},	/* unmapped */
+	{111, -1, -1},	/* unmapped */
+	{112, -1, -1},	/* unmapped */
+	{113, -1, -1},	/* unmapped */
+	{114, -1, -1},	/* unmapped */
+	{115, -1, -1},	/* unmapped */
+	{116, -1, -1},	/* unmapped */
+	{117, -1, -1},	/* unmapped */
+	{118, -1, -1},	/* unmapped */
+	{119, -1, -1},	/* unmapped */
+	{120, -1, -1},	/* unmapped */
+	{121, -1, -1},	/* unmapped */
+	{122, -1, -1},	/* unmapped */
+	{123, -1, -1},	/* unmapped */
+	{124, -1, -1},	/* unmapped */
+	{125, -1, -1},	/* unmapped */
+	{126, -1, -1},	/* unmapped */
+	{127, -1, -1},	/* unmapped */
+	{128, -1, -1},	/* unmapped */
+	{129, -1, -1},	/* unmapped */
+	{130, -1, -1},	/* unmapped */
+	{131, -1, -1},	/* unmapped */
+	{132, -1, -1},	/* unmapped */
+	{133, -1, -1},	/* unmapped */
+	{134, -1, -1},	/* unmapped */
+	{135, -1, -1},	/* unmapped */
+	{136, -1, -1},	/* unmapped */
+	{137, -1, -1},	/* unmapped */
+	{138, -1, -1},	/* unmapped */
+	{139, -1, -1},	/* unmapped */
+	{140, -1, -1},	/* unmapped */
+	{141, -1, -1},	/* unmapped */
+	{142, -1, -1},	/* unmapped */
+	{143, -1, -1},	/* unmapped */
+	{144, -1, -1},	/* unmapped */
+	{145, -1, -1},	/* unmapped */
+	{146, -1, -1},	/* unmapped */
+	{147, -1, -1},	/* unmapped */
+	{148, -1, -1},	/* unmapped */
+	{149, -1, -1},	/* unmapped */
+	{150, -1, -1},	/* unmapped */
+	{151, -1, -1},	/* unmapped */
+	{152, -1, -1},	/* unmapped */
+	{153, -1, -1},	/* unmapped */
+	{154, -1, -1},	/* unmapped */
+	{155, -1, -1},	/* unmapped */
+	{156, -1, -1},	/* unmapped */
+	{157, -1, -1},	/* unmapped */
+	{158, -1, -1},	/* unmapped */
+	{159, -1, -1},	/* unmapped */
+	{160, -1, -1},	/* unmapped */
+	{161, -1, -1},	/* unmapped */
+	{162, -1, -1},	/* unmapped */
+	{163, -1, -1},	/* unmapped */
+	{164, -1, -1},	/* unmapped */
+	{165, -1, -1},	/* unmapped */
+	{166, -1, -1},	/* unmapped */
+	{167, -1, -1},	/* unmapped */
+	{168, -1, -1},	/* unmapped */
 };
 S1G_CHAN_PAIRS_ASSERT_SIZE(s1g_ht_chan_pairs_kr);
 
@@ -692,8 +1052,255 @@ static const struct s1g_ht_chan_pair s1g_ht_chan_pairs_sg[] = {
 	{94, -1, -1},	/* unmapped */
 	{95, -1, -1},	/* unmapped */
 	{96, -1, -1},	/* unmapped */
+	{97, -1, -1},	/* unmapped */
+	{98, -1, -1},	/* unmapped */
+	{99, -1, -1},	/* unmapped */
+	{100, -1, -1},	/* unmapped */
+	{101, -1, -1},	/* unmapped */
+	{102, -1, -1},	/* unmapped */
+	{103, -1, -1},	/* unmapped */
+	{104, -1, -1},	/* unmapped */
+	{105, -1, -1},	/* unmapped */
+	{106, -1, -1},	/* unmapped */
+	{107, -1, -1},	/* unmapped */
+	{108, -1, -1},	/* unmapped */
+	{109, -1, -1},	/* unmapped */
+	{110, -1, -1},	/* unmapped */
+	{111, -1, -1},	/* unmapped */
+	{112, -1, -1},	/* unmapped */
+	{113, -1, -1},	/* unmapped */
+	{114, -1, -1},	/* unmapped */
+	{115, -1, -1},	/* unmapped */
+	{116, -1, -1},	/* unmapped */
+	{117, -1, -1},	/* unmapped */
+	{118, -1, -1},	/* unmapped */
+	{119, -1, -1},	/* unmapped */
+	{120, -1, -1},	/* unmapped */
+	{121, -1, -1},	/* unmapped */
+	{122, -1, -1},	/* unmapped */
+	{123, -1, -1},	/* unmapped */
+	{124, -1, -1},	/* unmapped */
+	{125, -1, -1},	/* unmapped */
+	{126, -1, -1},	/* unmapped */
+	{127, -1, -1},	/* unmapped */
+	{128, -1, -1},	/* unmapped */
+	{129, -1, -1},	/* unmapped */
+	{130, -1, -1},	/* unmapped */
+	{131, -1, -1},	/* unmapped */
+	{132, -1, -1},	/* unmapped */
+	{133, -1, -1},	/* unmapped */
+	{134, -1, -1},	/* unmapped */
+	{135, -1, -1},	/* unmapped */
+	{136, -1, -1},	/* unmapped */
+	{137, -1, -1},	/* unmapped */
+	{138, -1, -1},	/* unmapped */
+	{139, -1, -1},	/* unmapped */
+	{140, -1, -1},	/* unmapped */
+	{141, -1, -1},	/* unmapped */
+	{142, -1, -1},	/* unmapped */
+	{143, -1, -1},	/* unmapped */
+	{144, -1, -1},	/* unmapped */
+	{145, -1, -1},	/* unmapped */
+	{146, -1, -1},	/* unmapped */
+	{147, -1, -1},	/* unmapped */
+	{148, -1, -1},	/* unmapped */
+	{149, -1, -1},	/* unmapped */
+	{150, -1, -1},	/* unmapped */
+	{151, -1, -1},	/* unmapped */
+	{152, -1, -1},	/* unmapped */
+	{153, -1, -1},	/* unmapped */
+	{154, -1, -1},	/* unmapped */
+	{155, -1, -1},	/* unmapped */
+	{156, -1, -1},	/* unmapped */
+	{157, -1, -1},	/* unmapped */
+	{158, -1, -1},	/* unmapped */
+	{159, -1, -1},	/* unmapped */
+	{160, -1, -1},	/* unmapped */
+	{161, -1, -1},	/* unmapped */
+	{162, -1, -1},	/* unmapped */
+	{163, -1, -1},	/* unmapped */
+	{164, -1, -1},	/* unmapped */
+	{165, -1, -1},	/* unmapped */
+	{166, -1, -1},	/* unmapped */
+	{167, -1, -1},	/* unmapped */
+	{168, -1, -1},	/* unmapped */
 };
 S1G_CHAN_PAIRS_ASSERT_SIZE(s1g_ht_chan_pairs_sg);
+
+/** Implements the TW (Taiwan) S1G to 5 GHz mapping, channels 162-168 only */
+static const struct s1g_ht_chan_pair s1g_ht_chan_pairs_tw[] = {
+	/* nulls for alignment */
+	{-1, -1, -1},
+	{1, -1, -1},	/* unmapped */
+	{2, -1, -1},	/* unmapped */
+	{3, -1, -1},	/* unmapped */
+	{4, -1, -1},	/* unmapped */
+	{5, -1, -1},	/* unmapped */
+	{6, -1, -1},	/* unmapped */
+	{7, -1, -1},	/* unmapped */
+	{8, -1, -1},	/* unmapped */
+	{9, -1, -1},	/* unmapped */
+	{10, -1, -1},	/* unmapped */
+	{11, -1, -1},	/* unmapped */
+	{12, -1, -1},	/* unmapped */
+	{13, -1, -1},	/* unmapped */
+	{14, -1, -1},	/* unmapped */
+	{15, -1, -1},	/* unmapped */
+	{16, -1, -1},	/* unmapped */
+	{17, -1, -1},	/* unmapped */
+	{18, -1, -1},	/* unmapped */
+	{19, -1, -1},	/* unmapped */
+	{20, -1, -1},	/* unmapped */
+	{21, -1, -1},	/* unmapped */
+	{22, -1, -1},	/* unmapped */
+	{23, -1, -1},	/* unmapped */
+	{24, -1, -1},	/* unmapped */
+	{25, -1, -1},	/* unmapped */
+	{26, -1, -1},	/* unmapped */
+	{27, -1, -1},	/* unmapped */
+	{28, -1, -1},	/* unmapped */
+	{29, -1, -1},	/* unmapped */
+	{30, -1, -1},	/* unmapped */
+	{31, -1, -1},	/* unmapped */
+	{32, -1, -1},	/* unmapped */
+	{33, -1, -1},	/* unmapped */
+	{34, -1, -1},	/* unmapped */
+	{35, -1, -1},	/* unmapped */
+	{36, -1, -1},	/* unmapped */
+	{37, -1, -1},	/* unmapped */
+	{38, -1, -1},	/* unmapped */
+	{39, -1, -1},	/* unmapped */
+	{40, -1, -1},	/* unmapped */
+	{41, -1, -1},	/* unmapped */
+	{42, -1, -1},	/* unmapped */
+	{43, -1, -1},	/* unmapped */
+	{44, -1, -1},	/* unmapped */
+	{45, -1, -1},	/* unmapped */
+	{46, -1, -1},	/* unmapped */
+	{47, -1, -1},	/* unmapped */
+	{48, -1, -1},	/* unmapped */
+	{49, -1, -1},	/* unmapped */
+	{50, -1, -1},	/* unmapped */
+	{51, -1, -1},	/* unmapped */
+	{52, -1, -1},	/* unmapped */
+	{53, -1, -1},	/* unmapped */
+	{54, -1, -1},	/* unmapped */
+	{55, -1, -1},	/* unmapped */
+	{56, -1, -1},	/* unmapped */
+	{57, -1, -1},	/* unmapped */
+	{58, -1, -1},	/* unmapped */
+	{59, -1, -1},	/* unmapped */
+	{60, -1, -1},	/* unmapped */
+	{61, -1, -1},	/* unmapped */
+	{62, -1, -1},	/* unmapped */
+	{63, -1, -1},	/* unmapped */
+	{64, -1, -1},	/* unmapped */
+	{65, -1, -1},	/* unmapped */
+	{66, -1, -1},	/* unmapped */
+	{67, -1, -1},	/* unmapped */
+	{68, -1, -1},	/* unmapped */
+	{69, -1, -1},	/* unmapped */
+	{70, -1, -1},	/* unmapped */
+	{71, -1, -1},	/* unmapped */
+	{72, -1, -1},	/* unmapped */
+	{73, -1, -1},	/* unmapped */
+	{74, -1, -1},	/* unmapped */
+	{75, -1, -1},	/* unmapped */
+	{76, -1, -1},	/* unmapped */
+	{77, -1, -1},	/* unmapped */
+	{78, -1, -1},	/* unmapped */
+	{79, -1, -1},	/* unmapped */
+	{80, -1, -1},	/* unmapped */
+	{81, -1, -1},	/* unmapped */
+	{82, -1, -1},	/* unmapped */
+	{83, -1, -1},	/* unmapped */
+	{84, -1, -1},	/* unmapped */
+	{85, -1, -1},	/* unmapped */
+	{86, -1, -1},	/* unmapped */
+	{87, -1, -1},	/* unmapped */
+	{88, -1, -1},	/* unmapped */
+	{89, -1, -1},	/* unmapped */
+	{90, -1, -1},	/* unmapped */
+	{91, -1, -1},	/* unmapped */
+	{92, -1, -1},	/* unmapped */
+	{93, -1, -1},	/* unmapped */
+	{94, -1, -1},	/* unmapped */
+	{95, -1, -1},	/* unmapped */
+	{96, -1, -1},	/* unmapped */
+	{97, -1, -1},	/* unmapped */
+	{98, -1, -1},	/* unmapped */
+	{99, -1, -1},	/* unmapped */
+	{100, -1, -1},	/* unmapped */
+	{101, -1, -1},	/* unmapped */
+	{102, -1, -1},	/* unmapped */
+	{103, -1, -1},	/* unmapped */
+	{104, -1, -1},	/* unmapped */
+	{105, -1, -1},	/* unmapped */
+	{106, -1, -1},	/* unmapped */
+	{107, -1, -1},	/* unmapped */
+	{108, -1, -1},	/* unmapped */
+	{109, -1, -1},	/* unmapped */
+	{110, -1, -1},	/* unmapped */
+	{111, -1, -1},	/* unmapped */
+	{112, -1, -1},	/* unmapped */
+	{113, -1, -1},	/* unmapped */
+	{114, -1, -1},	/* unmapped */
+	{115, -1, -1},	/* unmapped */
+	{116, -1, -1},	/* unmapped */
+	{117, -1, -1},	/* unmapped */
+	{118, -1, -1},	/* unmapped */
+	{119, -1, -1},	/* unmapped */
+	{120, -1, -1},	/* unmapped */
+	{121, -1, -1},	/* unmapped */
+	{122, -1, -1},	/* unmapped */
+	{123, -1, -1},	/* unmapped */
+	{124, -1, -1},	/* unmapped */
+	{125, -1, -1},	/* unmapped */
+	{126, -1, -1},	/* unmapped */
+	{127, -1, -1},	/* unmapped */
+	{128, -1, -1},	/* unmapped */
+	{129, -1, -1},	/* unmapped */
+	{130, -1, -1},	/* unmapped */
+	{131, -1, -1},	/* unmapped */
+	{132, -1, -1},	/* unmapped */
+	{133, -1, -1},	/* unmapped */
+	{134, -1, -1},	/* unmapped */
+	{135, -1, -1},	/* unmapped */
+	{136, -1, -1},	/* unmapped */
+	{137, -1, -1},	/* unmapped */
+	{138, -1, -1},	/* unmapped */
+	{139, -1, -1},	/* unmapped */
+	{140, -1, -1},	/* unmapped */
+	{141, -1, -1},	/* unmapped */
+	{142, -1, -1},	/* unmapped */
+	{143, -1, -1},	/* unmapped */
+	{144, -1, -1},	/* unmapped */
+	{145, -1, -1},	/* unmapped */
+	{146, -1, -1},	/* unmapped */
+	{147, -1, -1},	/* unmapped */
+	{148, -1, -1},	/* unmapped */
+	{149, -1, -1},	/* unmapped */
+	{150, -1, -1},	/* unmapped */
+	{151, -1, -1},	/* unmapped */
+	{152, -1, -1},	/* unmapped */
+	{153, -1, -1},	/* unmapped */
+	{154, -1, -1},	/* unmapped */
+	{155, -1, -1},	/* unmapped */
+	{156, -1, -1},	/* unmapped */
+	{157, -1, -1},	/* unmapped */
+	{158, -1, -1},	/* unmapped */
+	{159, -1, -1},	/* unmapped */
+	{160, -1, -1},	/* unmapped */
+	{161, -1, -1},	/* unmapped */
+	{162, 36, 1},
+	{163, 38, 2},
+	{164, 40, 1},
+	{165, 42, 4},
+	{166, 44, 1},
+	{167, 46, 2},
+	{168, 48, 1},
+};
+S1G_CHAN_PAIRS_ASSERT_SIZE(s1g_ht_chan_pairs_tw);
 
 /** Pointer to the configured channelisation pair map */
 static const struct s1g_ht_chan_pair *s1g_ht_chan_pairs = s1g_ht_chan_pairs_default;
@@ -725,6 +1332,8 @@ void morse_set_s1g_ht_chan_pairs(const char *cc)
 			s1g_ht_chan_pairs_au_2024;
 	else if (cc && strncmp("SG", cc, COUNTRY_CODE_LEN) == 0)
 		s1g_ht_chan_pairs = s1g_ht_chan_pairs_sg;
+	else if (cc && strncmp("TW", cc, COUNTRY_CODE_LEN) == 0)
+		s1g_ht_chan_pairs = s1g_ht_chan_pairs_tw;
 	else if (morse_is_revmf_channelization_country(cc) && morse_cc_uses_au_channelization(cc))
 		/* Countries that follow AUs revmf channelization s1g->ht mapping */
 		s1g_ht_chan_pairs = s1g_ht_chan_pairs_au;
@@ -826,6 +1435,10 @@ static const char *ah_country[] = {
 	[MORSE_SV] = "SV",
 	[MORSE_HT] = "HT",
 	[MORSE_UY] = "UY",
+	[MORSE_TW] = "TW",
+#ifdef CONFIG_MORSE_WORLD_SCAN
+	[MORSE_WORLD] = "00",
+#endif /* CONFIG_MORSE_WORLD_SCAN */
 };
 
 static const struct ah_class us1 = {
@@ -1031,6 +1644,43 @@ static const struct ah_class jp196 = {
 	.cc_list = {"JP"},
 	.extra_chans = jp196_chans,
 	.extra_chans_len = ARRAY_SIZE(jp196_chans),
+};
+
+/* TW (Taiwan) 920-925 MHz, channels 162-168 don't fit in the chans bitmap */
+static const u8 tw32_chans[] = {162, 164, 166, 168};
+
+static const struct ah_class tw32 = {
+	.s1g_freq_start = 840000,
+	.s1g_op_class = 32,
+	.global_op_class = 54,
+	.s1g_width = IEEE80211_CHAN_1MHZ,
+	.cc_list = {"TW"},
+	.extra_chans = tw32_chans,
+	.extra_chans_len = ARRAY_SIZE(tw32_chans),
+};
+
+static const u8 tw33_chans[] = {163, 167};
+
+static const struct ah_class tw33 = {
+	.s1g_freq_start = 840000,
+	.s1g_op_class = 33,
+	.global_op_class = 55,
+	.s1g_width = IEEE80211_CHAN_2MHZ,
+	.cc_list = {"TW"},
+	.extra_chans = tw33_chans,
+	.extra_chans_len = ARRAY_SIZE(tw33_chans),
+};
+
+static const u8 tw34_chans[] = {165};
+
+static const struct ah_class tw34 = {
+	.s1g_freq_start = 840000,
+	.s1g_op_class = 34,
+	.global_op_class = 56,
+	.s1g_width = IEEE80211_CHAN_4MHZ,
+	.cc_list = {"TW"},
+	.extra_chans = tw34_chans,
+	.extra_chans_len = ARRAY_SIZE(tw34_chans),
 };
 
 static const struct ah_class kr14 = {
@@ -1372,6 +2022,9 @@ static const struct ah_class
 	[29] = &nz29,
 	[30] = &eu30,
 	[31] = &sg31,
+	[32] = &tw32,
+	[33] = &tw33,
+	[34] = &tw34,
 	/* JP850MHz Proprietary Operating classes */
 	[MORSE_JP850_1MHZ_OP_CLASS] = &jp195,
 	[MORSE_JP850_2MHZ_OP_CLASS] = &jp196,
@@ -1404,6 +2057,9 @@ static const struct ah_class
 	[29] = &nz29,
 	[30] = &eu30,
 	[31] = &sg31,
+	[32] = &tw32,
+	[33] = &tw33,
+	[34] = &tw34,
 	[39] = &au39,
 	[40] = &au40,
 	/* JP850MHz Proprietary Operating classes */
@@ -1438,6 +2094,9 @@ static const struct ah_class
 	[29] = &nz29,
 	[30] = &eu30,
 	[31] = &sg31,
+	[32] = &tw32,
+	[33] = &tw33,
+	[34] = &tw34,
 	/* JP850MHz Proprietary Operating classes */
 	[MORSE_JP850_1MHZ_OP_CLASS] = &jp195,
 	[MORSE_JP850_2MHZ_OP_CLASS] = &jp196,
@@ -1937,7 +2596,8 @@ int morse_ht_chan_offset_jp(int chan, int primary_chan, int ht)
 	 */
 	for (i = 0; i < (int)ARRAY_SIZE(s1g_overlap_chan_jp); i++) {
 		if (chan == s1g_overlap_chan_jp[i] &&
-		    primary_chan != MORSE_JP_S1G_NON_OVERLAP_CHAN) {
+		    primary_chan != MORSE_JP_S1G_NON_OVERLAP_CHAN &&
+		    morse_s1g_chan_to_bw(primary_chan) == IEEE80211_CHAN_1MHZ) {
 			ht20mhz_offset = MORSE_JP_HT20_NON_OVERLAP_CHAN_OFFSET;
 			break;
 		} else {
@@ -2653,6 +3313,9 @@ int morse_s1g_get_start_freq_for_country(char *cc, int freq, int bw)
 			case MORSE_SG:
 				start_freq = 902000;
 				break;
+			case MORSE_TW:
+				start_freq = 840000;
+				break;
 			case REGION_UNSET:
 			default:
 				break;
@@ -3354,6 +4017,9 @@ int morse_s1g_get_first_center_freq_for_country(char *cc)
 			case MORSE_SG:
 				freq = 917500;
 				break;
+			case MORSE_TW:
+				freq = 921000;
+				break;
 			case REGION_UNSET:
 			default:
 				break;
@@ -3380,6 +4046,7 @@ int morse_set_interface(struct hostapd_iface *iface)
 	int s1g_chan_center;
 	int s1g_prim_chan;
 	u32 driver_channelization_scheme = CHANNELIZATION_SCHEME_DEFAULT;
+	const struct wpa_driver_ops *ops = iface->bss[0]->driver;
 
 	/* Set channel with morse_cli to convey to the driver parameters that can't be
 	 * mapped to 5GHz, namely S1G primary channel width
@@ -3418,16 +4085,16 @@ int morse_set_interface(struct hostapd_iface *iface)
 
 	if (morse_is_multi_channelization_country(iface->conf->op_country)) {
 #ifdef CONFIG_DRIVER_NL80211_MORSE
-		if (!iface->bss[0]->driver->param_get_set) {
+		if (!ops->param_get_set) {
 			wpa_printf(MSG_ERROR,
-				     "Driver interface not defined for param_get_set");
-				return -1;
+				   "Driver interface not defined for param_get_set");
+			return -1;
 		}
 
-		if (iface->bss[0]->driver->param_get_set(iface->bss[0]->drv_priv,
-					MORSE_CMD_PARAM_ID_CHANNELIZATION,
-					MORSE_CMD_PARAM_ACTION_GET, 0,
-					&driver_channelization_scheme)) {
+		if (ops->param_get_set(iface->bss[0]->drv_priv,
+				       MORSE_CMD_PARAM_ID_CHANNELIZATION,
+				       MORSE_CMD_PARAM_ACTION_GET, 0,
+				       &driver_channelization_scheme)) {
 			wpa_printf(MSG_ERROR, "%s: Failed to get channelization scheme for %c%c",
 				__func__, iface->conf->op_country[0], iface->conf->op_country[1]);
 			return -1;
@@ -3529,40 +4196,47 @@ int morse_set_interface(struct hostapd_iface *iface)
 		   prim_chan_class->global_op_class);
 
 #ifdef CONFIG_DRIVER_NL80211_MORSE
-	if (!iface->bss[0]->driver->set_s1g_channel) {
-		wpa_printf(MSG_ERROR, "Driver interface not defined for set_s1g_channel");
+	if (!ops->set_s1g_prim_chan_params) {
+		wpa_printf(MSG_ERROR, "Driver interface not defined for set_s1g_prim_chan_params");
 		goto fail;
 	}
-	ret = iface->bss[0]->driver->set_s1g_channel(iface->bss[0]->drv_priv,
-							oper_freq, oper_chwidth,
-							prim_chwidth,
-							iface->conf->s1g_prim_1mhz_chan_index);
+	ret = ops->set_s1g_prim_chan_params(iface->bss[0]->drv_priv, prim_chwidth,
+					    iface->conf->s1g_prim_1mhz_chan_index);
+	if ((ret == -EINVAL || ret == -EOPNOTSUPP) && ops->set_s1g_channel) {
+		wpa_printf(MSG_DEBUG,
+			   "Failed to set prim chan params (ret: %d) - fall back to set_s1g_channel",
+			   ret);
 
-	if (ret) {
-		wpa_printf(MSG_ERROR, "Failed to set channel: ret %d%s", ret,
-			   ret == 1 ? " (Unsupported by firmware)" : "");
+		ret = ops->set_s1g_channel(iface->bss[0]->drv_priv, oper_freq, oper_chwidth,
+					  prim_chwidth, iface->conf->s1g_prim_1mhz_chan_index);
+
+		if (ret) {
+			wpa_printf(MSG_ERROR, "Failed to set channel: ret %d%s", ret,
+				   ret == 1 ? " (Unsupported by firmware)" : "");
+			goto fail;
+		}
+	} else if (ret) {
+		wpa_printf(MSG_DEBUG, "Failed to set prim chan params (ret: %d)", ret);
 		goto fail;
 	}
 
-	if (!iface->bss[0]->driver->set_s1g_op_class) {
+	if (!ops->set_s1g_op_class) {
 		wpa_printf(MSG_ERROR, "Driver interface not defined for set_s1g_op_class");
 		goto fail;
 	}
-	ret = iface->bss[0]->driver->set_s1g_op_class(iface->bss[0]->drv_priv,
-								op_chan_class->s1g_op_class,
-								prim_chan_class->global_op_class);
+	ret = ops->set_s1g_op_class(iface->bss[0]->drv_priv, op_chan_class->s1g_op_class,
+				    prim_chan_class->global_op_class);
 	if (ret) {
 		wpa_printf(MSG_ERROR, "Failed to set op_class (ret %d)", ret);
 		goto fail;
 	}
 
-	if (!iface->bss[0]->driver->set_bss_color) {
+	if (!ops->set_bss_color) {
 		wpa_printf(MSG_ERROR, "Driver interface not defined for set_bss_color");
 		goto fail;
 	}
 
-	ret = iface->bss[0]->driver->set_bss_color(iface->bss[0]->drv_priv,
-			iface->conf->bss[0]->s1g_bss_color);
+	ret = ops->set_bss_color(iface->bss[0]->drv_priv, iface->conf->bss[0]->s1g_bss_color);
 	if (ret) {
 		wpa_printf(MSG_ERROR, "Failed to set s1g_bss_color (ret %d)", ret);
 		goto fail;

@@ -1344,7 +1344,7 @@ static bool wpas_valid_ml_bss(struct wpa_supplicant *wpa_s, struct wpa_bss *bss)
 }
 
 
-int disabled_freq(struct wpa_supplicant *wpa_s, int freq)
+int disabled_freq(struct wpa_supplicant *wpa_s, int freq, int freq_offset)
 {
 	int i, j;
 
@@ -1357,7 +1357,7 @@ int disabled_freq(struct wpa_supplicant *wpa_s, int freq)
 		for (i = 0; i < mode->num_channels; i++) {
 			struct hostapd_channel_data *chan = &mode->channels[i];
 
-			if (chan->freq == freq)
+			if (chan->freq == freq && chan->freq_offset == freq_offset)
 				return !!(chan->flag & HOSTAPD_CHAN_DISABLED);
 		}
 	}
@@ -1875,7 +1875,7 @@ struct wpa_ssid * wpa_scan_res_match(struct wpa_supplicant *wpa_s,
 		return NULL;
 	}
 
-	if (disabled_freq(wpa_s, bss->freq)) {
+	if (disabled_freq(wpa_s, bss->freq, bss->freq_offset)) {
 		if (debug_print)
 			wpa_dbg(wpa_s, MSG_DEBUG, "   skip - channel disabled");
 		return NULL;
@@ -5837,7 +5837,7 @@ static void wpas_event_rx_mgmt_action(struct wpa_supplicant *wpa_s,
 		payload++;
 		plen--;
 		wpas_dpp_rx_action(wpa_s, mgmt->sa, payload, plen, freq,
-				   freq_offset);
+				   freq_offset, rssi);
 		return;
 	}
 #endif /* CONFIG_DPP */

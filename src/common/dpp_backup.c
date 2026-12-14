@@ -286,7 +286,7 @@ dpp_build_pw_recipient_info(struct dpp_authentication *auth, size_t hash_len,
 
 	if (dpp_pbkdf2(hash_len, key, key_len, wpabuf_head(salt), 64, 1000,
 		       kek, hash_len)) {
-		wpa_printf(MSG_DEBUG, "DPP: PBKDF2 failed");
+		wpa_printf(MSG_INFO, "DPP: PBKDF2 failed");
 		goto fail;
 	}
 	wpa_hexdump_key(MSG_DEBUG, "DPP: key-encryption key from PBKDF2",
@@ -455,13 +455,13 @@ struct wpabuf * dpp_build_enveloped_data(struct dpp_authentication *auth)
 	size_t hash_len;
 
 	if (!auth->conf) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No Configurator instance selected for the session - cannot build DPPEnvelopedData");
 		return NULL;
 	}
 
 	if (!auth->provision_configurator) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Configurator provisioning not allowed");
 		return NULL;
 	}
@@ -585,7 +585,7 @@ static int dpp_parse_recipient_infos(const u8 *pos, size_t len,
 	if (asn1_get_integer(pos, end - pos, &val, &pos) < 0)
 		return -1;
 	if (val != 0) {
-		wpa_printf(MSG_DEBUG, "DPP: pwri.version != 0");
+		wpa_printf(MSG_INFO, "DPP: pwri.version != 0");
 		return -1;
 	}
 
@@ -609,7 +609,7 @@ static int dpp_parse_recipient_infos(const u8 *pos, size_t len,
 		char buf[80];
 
 		asn1_oid_to_str(&oid, buf, sizeof(buf));
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected KeyDerivationAlgorithmIdentifier %s",
 			   buf);
 		return -1;
@@ -642,7 +642,7 @@ static int dpp_parse_recipient_infos(const u8 *pos, size_t len,
 	wpa_hexdump(MSG_MSGDUMP, "DPP: salt.specified",
 		    hdr.payload, hdr.length);
 	if (hdr.length != 64) {
-		wpa_printf(MSG_DEBUG, "DPP: Unexpected salt length %u",
+		wpa_printf(MSG_INFO, "DPP: Unexpected salt length %u",
 			   hdr.length);
 		return -1;
 	}
@@ -652,21 +652,21 @@ static int dpp_parse_recipient_infos(const u8 *pos, size_t len,
 	if (asn1_get_integer(pos, e_end - pos, &val, &pos) < 0)
 		return -1;
 	if (val != 1000) {
-		wpa_printf(MSG_DEBUG, "DPP: Unexpected iterationCount %d", val);
+		wpa_printf(MSG_INFO, "DPP: Unexpected iterationCount %d", val);
 		return -1;
 	}
 
 	if (asn1_get_integer(pos, e_end - pos, &val, &pos) < 0)
 		return -1;
 	if (val != 32 && val != 48 && val != 64) {
-		wpa_printf(MSG_DEBUG, "DPP: Unexpected keyLength %d", val);
+		wpa_printf(MSG_INFO, "DPP: Unexpected keyLength %d", val);
 		return -1;
 	}
 	data->pbkdf2_key_len = val;
 
 	if (asn1_get_sequence(pos, e_end - pos, &hdr, NULL) < 0 ||
 	    asn1_get_oid(hdr.payload, hdr.length, &oid, &pos) < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Could not parse prf");
+		wpa_printf(MSG_INFO, "DPP: Could not parse prf");
 		return -1;
 	}
 	if (asn1_oid_equal(&oid, &asn1_pbkdf2_hmac_sha256_oid)) {
@@ -679,7 +679,7 @@ static int dpp_parse_recipient_infos(const u8 *pos, size_t len,
 		char buf[80];
 
 		asn1_oid_to_str(&oid, buf, sizeof(buf));
-		wpa_printf(MSG_DEBUG, "DPP: Unexpected PBKDF2-params.prf %s",
+		wpa_printf(MSG_INFO, "DPP: Unexpected PBKDF2-params.prf %s",
 			   buf);
 		return -1;
 	}
@@ -700,7 +700,7 @@ static int dpp_parse_recipient_infos(const u8 *pos, size_t len,
 		char buf[80];
 
 		asn1_oid_to_str(&oid, buf, sizeof(buf));
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected KeyEncryptionAlgorithmIdentifier %s",
 			   buf);
 		return -1;
@@ -754,14 +754,14 @@ static int dpp_parse_encrypted_content_info(const u8 *pos, const u8 *end,
 
 	/* ContentType ::= OBJECT IDENTIFIER */
 	if (asn1_get_oid(pos, end - pos, &oid, &pos) < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Could not parse ContentType");
+		wpa_printf(MSG_INFO, "DPP: Could not parse ContentType");
 		return -1;
 	}
 	if (!asn1_oid_equal(&oid, &asn1_dpp_asymmetric_key_package_oid)) {
 		char buf[80];
 
 		asn1_oid_to_str(&oid, buf, sizeof(buf));
-		wpa_printf(MSG_DEBUG, "DPP: Unexpected ContentType %s", buf);
+		wpa_printf(MSG_INFO, "DPP: Unexpected ContentType %s", buf);
 		return -1;
 	}
 
@@ -774,7 +774,7 @@ static int dpp_parse_encrypted_content_info(const u8 *pos, const u8 *end,
 		char buf[80];
 
 		asn1_oid_to_str(&oid, buf, sizeof(buf));
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected ContentEncryptionAlgorithmIdentifier %s",
 			   buf);
 		return -1;
@@ -837,7 +837,7 @@ static int dpp_parse_enveloped_data(const u8 *env_data, size_t env_data_len,
 	if (asn1_get_integer(pos, end - pos, &val, &pos) < 0)
 		return -1;
 	if (val != 3) {
-		wpa_printf(MSG_DEBUG, "DPP: EnvelopedData.version != 3");
+		wpa_printf(MSG_INFO, "DPP: EnvelopedData.version != 3");
 		return -1;
 	}
 
@@ -891,7 +891,7 @@ dpp_parse_one_asymmetric_key(const u8 *buf, size_t len)
 	if (asn1_get_integer(pos, end - pos, &val, &pos) < 0)
 		goto fail;
 	if (val != 0 && val != 1) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unsupported DPPAsymmetricKeyPackage version %d",
 			   val);
 		goto fail;
@@ -903,7 +903,7 @@ dpp_parse_one_asymmetric_key(const u8 *buf, size_t len)
 		goto fail;
 	if (!asn1_oid_equal(&oid, &asn1_ec_public_key_oid)) {
 		asn1_oid_to_str(&oid, txt, sizeof(txt));
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unsupported PrivateKeyAlgorithmIdentifier %s",
 			   txt);
 		goto fail;
@@ -917,7 +917,7 @@ dpp_parse_one_asymmetric_key(const u8 *buf, size_t len)
 	 *    -- specifiedCurve	SpecifiedECDomain}
 	 */
 	if (!params || asn1_get_oid(params, params_len, &oid, &next) < 0) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Could not parse ECParameters.namedCurve");
 		goto fail;
 	}
@@ -1008,7 +1008,7 @@ dpp_parse_one_asymmetric_key(const u8 *buf, size_t len)
 		goto fail;
 	if (!asn1_oid_equal(&oid, &asn1_dpp_config_params_oid)) {
 		asn1_oid_to_str(&oid, txt, sizeof(txt));
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected Attribute identifier %s", txt);
 		goto fail;
 	}
@@ -1090,7 +1090,7 @@ dpp_parse_one_asymmetric_key(const u8 *buf, size_t len)
 
 	return key;
 fail:
-	wpa_printf(MSG_DEBUG, "DPP: Failed to parse OneAsymmetricKey");
+	wpa_printf(MSG_INFO, "DPP: Failed to parse OneAsymmetricKey");
 	dpp_free_asymmetric_key(key);
 	return NULL;
 }
@@ -1159,7 +1159,7 @@ int dpp_conf_resp_env_data(struct dpp_authentication *auth,
 
 	if (dpp_pbkdf2(data.prf_hash_len, key, key_len, data.salt, 64, 1000,
 		       kek, data.pbkdf2_key_len)) {
-		wpa_printf(MSG_DEBUG, "DPP: PBKDF2 failed");
+		wpa_printf(MSG_INFO, "DPP: PBKDF2 failed");
 		return -1;
 	}
 	wpa_hexdump_key(MSG_DEBUG, "DPP: key-encryption key from PBKDF2",
@@ -1167,7 +1167,7 @@ int dpp_conf_resp_env_data(struct dpp_authentication *auth,
 
 	if (data.enc_key_len < AES_BLOCK_SIZE ||
 	    data.enc_key_len > sizeof(cont_encr_key) + AES_BLOCK_SIZE) {
-		wpa_printf(MSG_DEBUG, "DPP: Invalid encryptedKey length");
+		wpa_printf(MSG_INFO, "DPP: Invalid encryptedKey length");
 		return -1;
 	}
 	res = aes_siv_decrypt(kek, data.pbkdf2_key_len,
@@ -1175,7 +1175,7 @@ int dpp_conf_resp_env_data(struct dpp_authentication *auth,
 			      0, NULL, NULL, cont_encr_key);
 	forced_memzero(kek, data.pbkdf2_key_len);
 	if (res < 0) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: AES-SIV decryption of encryptedKey failed");
 		return -1;
 	}
@@ -1195,7 +1195,7 @@ int dpp_conf_resp_env_data(struct dpp_authentication *auth,
 	forced_memzero(cont_encr_key, cont_encr_key_len);
 	if (res < 0) {
 		bin_clear_free(key_pkg, key_pkg_len);
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: AES-SIV decryption of encryptedContent failed");
 		return -1;
 	}

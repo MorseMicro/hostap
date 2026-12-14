@@ -80,7 +80,7 @@ endif
 endif
 
 # This line used by packaging scripts - do not change
-MORSE_VERSION ?= rel_mm8108_2_2_3_2026_Oct_13
+MORSE_VERSION ?= rel_mm6108_2_3_0_2026_Nov_08
 ifdef MORSE_VERSION
 CFLAGS += -DMORSE_VERSION_STR=\"$(MORSE_VERSION)\"
 endif
@@ -294,6 +294,10 @@ ifdef CONFIG_MORSE_5GHZ_MAPPED
 CFLAGS += -DCONFIG_MORSE_5GHZ_MAPPED
 endif
 
+ifdef CONFIG_MORSE_WORLD_SCAN
+CFLAGS += -DCONFIG_MORSE_WORLD_SCAN
+endif
+
 ifdef CONFIG_DRIVER_NL80211_MORSE
 CFLAGS += -DCONFIG_DRIVER_NL80211_MORSE
 endif
@@ -334,6 +338,7 @@ OBJS += ../src/common/dpp_backup.o
 OBJS += ../src/common/dpp_crypto.o
 OBJS += ../src/common/dpp_pkex.o
 OBJS += ../src/common/dpp_reconfig.o
+OBJS += ../src/common/dpp_session.o
 OBJS += ../src/common/dpp_tcp.o
 OBJS += dpp_supplicant.o
 NEED_AES_SIV=y
@@ -404,10 +409,6 @@ endif
 
 ifdef CONFIG_S1G_TWT
 CFLAGS += -DCONFIG_S1G_TWT
-endif
-
-ifdef CONFIG_MORSE_STANDBY_MODE
-CFLAGS += -DCONFIG_MORSE_STANDBY_MODE
 endif
 
 ifdef CONFIG_MORSE_KEEP_ALIVE_OFFLOAD

@@ -27,6 +27,7 @@
 #include "wpas_glue.h"
 #include "wps_supplicant.h"
 #include "p2p_supplicant.h"
+#include "dpp_supplicant.h"
 #include "notify.h"
 #include "bss.h"
 #include "bssid_ignore.h"
@@ -1295,6 +1296,14 @@ static void sme_auth_start_cb(struct wpa_radio_work *work, int deinit)
 		wpas_connect_work_done(wpa_s);
 		return;
 	}
+
+#ifdef CONFIG_DPP
+	/* The connection may have been queued before DPP started. */
+	if (wpas_dpp_defer_connection(wpa_s)) {
+		wpas_connect_work_done(wpa_s);
+		return;
+	}
+#endif /* CONFIG_DPP */
 
 	/* Starting new connection, so clear the possibly used WPA IE from the
 	 * previous association. */

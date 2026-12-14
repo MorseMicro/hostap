@@ -3016,6 +3016,8 @@ void wpa_supplicant_associate(struct wpa_supplicant *wpa_s,
 #endif /* CONFIG_IEEE80211AH */
 
 #ifdef CONFIG_DPP
+	if (wpas_dpp_defer_connection(wpa_s))
+		return;
 	if (wpas_dpp_check_connect(wpa_s, ssid, bss) != 0)
 		return;
 #endif /* CONFIG_DPP */
@@ -3109,6 +3111,7 @@ void morse_ibss_mesh_setup_freq(struct wpa_supplicant *wpa_s,
 				struct hostapd_freq_params *freq,
 				struct hostapd_config *conf)
 {
+	int ret;
 	int ht_channel;
 	int oper_chwidth, prim_chwidth;
 	int oper_freq, op_class;
@@ -3326,14 +3329,31 @@ void morse_ibss_mesh_setup_freq(struct wpa_supplicant *wpa_s,
 			return;
 		}
 
-		if (conf->s1g_prim_1mhz_chan_index < oper_chwidth) {
+		if (conf->s1g_prim_1mhz_chan_index >= oper_chwidth) {
+			wpa_printf(MSG_ERROR,
+				   "1 MHz primary channel index is too large for operating BW");
+			return;
+		}
+
+		if (!wpa_s->driver->set_s1g_prim_chan_params) {
+			wpa_printf(MSG_ERROR,
+				   "Driver interface not defined for set_s1g_prim_chan_params");
+			return;
+		}
+		ret = wpa_s->driver->set_s1g_prim_chan_params(wpa_s->drv_priv, prim_chwidth,
+							      conf->s1g_prim_1mhz_chan_index);
+		if ((ret == -EINVAL || ret == -EOPNOTSUPP) && wpa_s->driver->set_s1g_channel) {
+			wpa_printf(MSG_DEBUG,
+				   "Failed to set prim chan params (ret: %d) - fall back to set_s1g_channel",
+				   ret);
 			if ((wpa_s->driver->set_s1g_channel(wpa_s->drv_priv,
 				oper_freq, oper_chwidth, prim_chwidth,
-				conf->s1g_prim_1mhz_chan_index)) < 0)
+				conf->s1g_prim_1mhz_chan_index)) < 0) {
 				return;
-		} else {
-			wpa_printf(MSG_ERROR,
-				"1MHz primary channel index is too large for operating BW");
+			}
+		} else if (ret) {
+			wpa_printf(MSG_DEBUG, "Failed to set prim chan params (ret: %d)", ret);
+			return;
 		}
 
 		if (morse_s1g_op_class_valid(conf->s1g_op_class, &op_chan_class) ==
@@ -4913,6 +4933,14 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 		wpas_connect_work_done(wpa_s);
 		return;
 	}
+
+#ifdef CONFIG_DPP
+	/* The connection may have been queued before DPP started. */
+	if (wpas_dpp_defer_connection(wpa_s)) {
+		wpas_connect_work_done(wpa_s);
+		return;
+	}
+#endif /* CONFIG_DPP */
 
 	/*
 	 * Set the current AP's BSSID (for non-MLO connection) or MLD address

@@ -324,7 +324,7 @@ int dpp_bootstrap_key_hash(struct dpp_bootstrap_info *bi)
 			der);
 	res = dpp_bi_pubkey_hash(bi, wpabuf_head(der), wpabuf_len(der));
 	if (res < 0)
-		wpa_printf(MSG_DEBUG, "DPP: Failed to hash public key");
+		wpa_printf(MSG_INFO, "DPP: Failed to hash public key");
 	wpabuf_free(der);
 	return res;
 }
@@ -359,7 +359,7 @@ int dpp_keygen(struct dpp_bootstrap_info *bi, const char *curve,
 			der);
 
 	if (dpp_bi_pubkey_hash(bi, wpabuf_head(der), wpabuf_len(der)) < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to hash public key");
+		wpa_printf(MSG_INFO, "DPP: Failed to hash public key");
 		goto fail;
 	}
 
@@ -453,7 +453,7 @@ int dpp_derive_bk_ke(struct dpp_authentication *auth)
 	size_t num_elem = 0;
 
 	if (!auth->Mx_len || !auth->Nx_len) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Mx/Nx not available - cannot derive ke");
 		return -1;
 	}
@@ -469,7 +469,7 @@ int dpp_derive_bk_ke(struct dpp_authentication *auth)
 	num_elem++;
 	if (auth->peer_bi && auth->own_bi) {
 		if (!auth->Lx_len) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Lx not available - cannot derive ke");
 			return -1;
 		}
@@ -577,20 +577,20 @@ int dpp_get_subject_public_key(struct dpp_bootstrap_info *bi,
 	struct crypto_ec_key *key;
 
 	if (dpp_bi_pubkey_hash(bi, data, data_len) < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to hash public key");
+		wpa_printf(MSG_INFO, "DPP: Failed to hash public key");
 		return -1;
 	}
 
 	key = crypto_ec_key_parse_pub(data, data_len);
 	if (!key) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Could not parse URI public-key SubjectPublicKeyInfo");
 		return -1;
 	}
 
 	bi->curve = dpp_get_curve_ike_group(crypto_ec_key_group(key));
 	if (!bi->curve) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unsupported SubjectPublicKeyInfo curve: group %d",
 			   crypto_ec_key_group(key));
 		goto fail;
@@ -614,26 +614,26 @@ dpp_parse_jws_prot_hdr(const struct dpp_curve_params *curve,
 
 	root = json_parse((const char *) prot_hdr, prot_hdr_len);
 	if (!root) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: JSON parsing failed for JWS Protected Header");
 		goto fail;
 	}
 
 	if (root->type != JSON_OBJECT) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: JWS Protected Header root is not an object");
 		goto fail;
 	}
 
 	token = json_get_member(root, "typ");
 	if (!token || token->type != JSON_STRING) {
-		wpa_printf(MSG_DEBUG, "DPP: No typ string value found");
+		wpa_printf(MSG_INFO, "DPP: No typ string value found");
 		goto fail;
 	}
 	wpa_printf(MSG_DEBUG, "DPP: JWS Protected Header typ=%s",
 		   token->string);
 	if (os_strcmp(token->string, "dppCon") != 0) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unsupported JWS Protected Header typ=%s",
 			   token->string);
 		goto fail;
@@ -641,13 +641,13 @@ dpp_parse_jws_prot_hdr(const struct dpp_curve_params *curve,
 
 	token = json_get_member(root, "alg");
 	if (!token || token->type != JSON_STRING) {
-		wpa_printf(MSG_DEBUG, "DPP: No alg string value found");
+		wpa_printf(MSG_INFO, "DPP: No alg string value found");
 		goto fail;
 	}
 	wpa_printf(MSG_DEBUG, "DPP: JWS Protected Header alg=%s",
 		   token->string);
 	if (os_strcmp(token->string, curve->jws_alg) != 0) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected JWS Protected Header alg=%s (expected %s based on C-sign-key)",
 			   token->string, curve->jws_alg);
 		goto fail;
@@ -663,7 +663,7 @@ dpp_parse_jws_prot_hdr(const struct dpp_curve_params *curve,
 		*hash_func = CRYPTO_HASH_ALG_SHA512;
 	} else {
 		*hash_func = -1;
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unsupported JWS Protected Header alg=%s",
 			   token->string);
 		goto fail;
@@ -671,7 +671,7 @@ dpp_parse_jws_prot_hdr(const struct dpp_curve_params *curve,
 
 	kid = json_get_member_base64url(root, "kid");
 	if (!kid) {
-		wpa_printf(MSG_DEBUG, "DPP: No kid string value found");
+		wpa_printf(MSG_INFO, "DPP: No kid string value found");
 		goto fail;
 	}
 	wpa_hexdump_buf(MSG_DEBUG, "DPP: JWS Protected Header kid (decoded)",
@@ -706,7 +706,7 @@ static int dpp_check_pubkey_match(struct crypto_ec_key *pub,
 	if (res < 0)
 		return -1;
 	if (os_memcmp(hash, wpabuf_head(r_hash), SHA256_MAC_LEN) != 0) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Received hash value does not match calculated public key hash value");
 		wpa_hexdump(MSG_DEBUG, "DPP: Calculated hash",
 			    hash, SHA256_MAC_LEN);
@@ -739,13 +739,13 @@ dpp_process_signed_connector(struct dpp_signed_connector_info *info,
 	signed_start = pos = connector;
 	end = os_strchr(pos, '.');
 	if (!end) {
-		wpa_printf(MSG_DEBUG, "DPP: Missing dot(1) in signedConnector");
+		wpa_printf(MSG_INFO, "DPP: Missing dot(1) in signedConnector");
 		ret = DPP_STATUS_INVALID_CONNECTOR;
 		goto fail;
 	}
 	prot_hdr = base64_url_decode(pos, end - pos, &prot_hdr_len);
 	if (!prot_hdr) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Failed to base64url decode signedConnector JWS Protected Header");
 		ret = DPP_STATUS_INVALID_CONNECTOR;
 		goto fail;
@@ -759,7 +759,7 @@ dpp_process_signed_connector(struct dpp_signed_connector_info *info,
 		goto fail;
 	}
 	if (wpabuf_len(kid) != SHA256_MAC_LEN) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected signedConnector JWS Protected Header kid length: %u (expected %u)",
 			   (unsigned int) wpabuf_len(kid), SHA256_MAC_LEN);
 		ret = DPP_STATUS_INVALID_CONNECTOR;
@@ -769,7 +769,7 @@ dpp_process_signed_connector(struct dpp_signed_connector_info *info,
 	pos = end + 1;
 	end = os_strchr(pos, '.');
 	if (!end) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Missing dot(2) in signedConnector");
 		ret = DPP_STATUS_INVALID_CONNECTOR;
 		goto fail;
@@ -777,7 +777,7 @@ dpp_process_signed_connector(struct dpp_signed_connector_info *info,
 	signed_end = end - 1;
 	info->payload = base64_url_decode(pos, end - pos, &info->payload_len);
 	if (!info->payload) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Failed to base64url decode signedConnector JWS Payload");
 		ret = DPP_STATUS_INVALID_CONNECTOR;
 		goto fail;
@@ -788,7 +788,7 @@ dpp_process_signed_connector(struct dpp_signed_connector_info *info,
 	pos = end + 1;
 	signature = base64_url_decode(pos, os_strlen(pos), &signature_len);
 	if (!signature) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Failed to base64url decode signedConnector signature");
 		ret = DPP_STATUS_INVALID_CONNECTOR;
 		goto fail;
@@ -802,7 +802,7 @@ dpp_process_signed_connector(struct dpp_signed_connector_info *info,
 	}
 
 	if (signature_len & 0x01) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected signedConnector signature length (%d)",
 			   (int) signature_len);
 		ret = DPP_STATUS_INVALID_CONNECTOR;
@@ -835,7 +835,7 @@ dpp_process_signed_connector(struct dpp_signed_connector_info *info,
 						 signature + signature_len / 2,
 						 signature_len / 2);
 	if (res != 1) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: signedConnector signature check failed (res=%d)",
 			   res);
 		ret = DPP_STATUS_INVALID_CONNECTOR;
@@ -1708,7 +1708,7 @@ int dpp_reconfig_derive_ke_responder(struct dpp_authentication *auth,
 	dpp_debug_print_key("DPP: Received netAccessKey", peer_key);
 
 	if (auth->curve != curve) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Mismatching netAccessKey curves (own=%s != peer=%s)",
 			   auth->curve->name, curve->name);
 		goto fail;
@@ -1812,7 +1812,7 @@ int dpp_reconfig_derive_ke_initiator(struct dpp_authentication *auth,
 		goto fail;
 	dpp_debug_print_key("DPP: Received netAccessKey", peer_key);
 	if (auth->curve != curve) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Mismatching netAccessKey curves (own=%s != peer=%s)",
 			   auth->curve->name, curve->name);
 		goto fail;
@@ -1929,11 +1929,11 @@ dpp_build_conn_signature(struct dpp_configurator *conf,
 	} else if (curve->hash_len == SHA512_MAC_LEN) {
 		ret = sha512_vector(3, vector, vector_len, hash);
 	} else {
-		wpa_printf(MSG_DEBUG, "DPP: Unknown signature algorithm");
+		wpa_printf(MSG_INFO, "DPP: Unknown signature algorithm");
 		goto fail;
 	}
 	if (ret) {
-		wpa_printf(MSG_DEBUG, "DPP: Hash computation failed");
+		wpa_printf(MSG_INFO, "DPP: Hash computation failed");
 		goto fail;
 	}
 	wpa_hexdump(MSG_DEBUG, "DPP: Hash value for Connector signature",
@@ -2051,7 +2051,7 @@ int dpp_pfs_process(struct dpp_pfs *pfs, const u8 *peer_ie, size_t peer_ie_len)
 	if (peer_ie_len < 2)
 		return -1;
 	if (WPA_GET_LE16(peer_ie) != pfs->curve->ike_group) {
-		wpa_printf(MSG_DEBUG, "DPP: Peer used different group for PFS");
+		wpa_printf(MSG_INFO, "DPP: Peer used different group for PFS");
 		return -1;
 	}
 
@@ -2059,7 +2059,7 @@ int dpp_pfs_process(struct dpp_pfs *pfs, const u8 *peer_ie, size_t peer_ie_len)
 					      peer_ie_len - 2);
 	pfs->secret = wpabuf_zeropad(pfs->secret, pfs->curve->prime_len);
 	if (!pfs->secret) {
-		wpa_printf(MSG_DEBUG, "DPP: Invalid peer DH public key");
+		wpa_printf(MSG_INFO, "DPP: Invalid peer DH public key");
 		return -1;
 	}
 	wpa_hexdump_buf_key(MSG_DEBUG, "DPP: DH shared secret", pfs->secret);
@@ -2132,7 +2132,7 @@ struct wpabuf * dpp_build_csr(struct dpp_authentication *auth, const char *name)
 	} else if (hash_len == SHA512_MAC_LEN) {
 		hash_sign_algo = CRYPTO_HASH_ALG_SHA512;
 	} else {
-		wpa_printf(MSG_DEBUG, "DPP: Unknown signature algorithm");
+		wpa_printf(MSG_INFO, "DPP: Unknown signature algorithm");
 		goto fail;
 	}
 

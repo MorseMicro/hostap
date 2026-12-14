@@ -132,12 +132,12 @@ int dpp_check_attrs(const u8 *buf, size_t len)
 		wpa_printf(MSG_MSGDUMP, "DPP: Attribute ID %04x len %u",
 			   id, alen);
 		if (alen > end - pos) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Truncated message - not enough room for the attribute - dropped");
 			return -1;
 		}
 		if (wrapped_data) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: An unexpected attribute included after the Wrapped Data attribute");
 			return -1;
 		}
@@ -147,7 +147,7 @@ int dpp_check_attrs(const u8 *buf, size_t len)
 	}
 
 	if (end != pos) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected octets (%d) after the last attribute",
 			   (int) (end - pos));
 		return -1;
@@ -172,6 +172,58 @@ void dpp_bootstrap_info_free(struct dpp_bootstrap_info *info)
 }
 
 
+const char * dpp_pa_frame_type_txt(enum dpp_public_action_frame_type type)
+{
+	switch (type) {
+	case DPP_PA_AUTHENTICATION_REQ:
+		return "auth-req";
+	case DPP_PA_AUTHENTICATION_RESP:
+		return "auth-resp";
+	case DPP_PA_AUTHENTICATION_CONF:
+		return "auth-conf";
+	case DPP_PA_PEER_DISCOVERY_REQ:
+		return "peer-disc-req";
+	case DPP_PA_PEER_DISCOVERY_RESP:
+		return "peer-disc-resp";
+	case DPP_PA_PKEX_V1_EXCHANGE_REQ:
+		return "pkex-v1-exch-req";
+	case DPP_PA_PKEX_EXCHANGE_RESP:
+		return "pkex-exch-resp";
+	case DPP_PA_PKEX_COMMIT_REVEAL_REQ:
+		return "pkex-commit-reveal-req";
+	case DPP_PA_PKEX_COMMIT_REVEAL_RESP:
+		return "pkex-commit-reveal-resp";
+	case DPP_PA_CONFIGURATION_RESULT:
+		return "conf-result";
+	case DPP_PA_CONNECTION_STATUS_RESULT:
+		return "conn-status-result";
+	case DPP_PA_PRESENCE_ANNOUNCEMENT:
+		return "pres-ann";
+	case DPP_PA_RECONFIG_ANNOUNCEMENT:
+		return "reconf-ann";
+	case DPP_PA_RECONFIG_AUTH_REQ:
+		return "reconf-auth-req";
+	case DPP_PA_RECONFIG_AUTH_RESP:
+		return "reconf-auth-resp";
+	case DPP_PA_RECONFIG_AUTH_CONF:
+		return "reconf-auth-conf";
+	case DPP_PA_PKEX_EXCHANGE_REQ:
+		return "pkex-exch-req";
+	case DPP_PA_PB_PRESENCE_ANNOUNCEMENT:
+		return "pb-pres-ann";
+	case DPP_PA_PB_PRESENCE_ANNOUNCEMENT_RESP:
+		return "pb-pres-ann-resp";
+	case DPP_PA_PRIV_PEER_INTRO_QUERY:
+		return "priv-peer-intro-query";
+	case DPP_PA_PRIV_PEER_INTRO_NOTIFY:
+		return "priv-peer-intro-notify";
+	case DPP_PA_PRIV_PEER_INTRO_UPDATE:
+		return "priv-peer-intro-update";
+	}
+	return "??";
+}
+
+
 const char * dpp_bootstrap_type_txt(enum dpp_bootstrap_type type)
 {
 	switch (type) {
@@ -183,6 +235,25 @@ const char * dpp_bootstrap_type_txt(enum dpp_bootstrap_type type)
 		return "NFC-URI";
 	}
 	return "??";
+}
+
+
+enum dpp_session_method
+dpp_bootstrap_session_method(const struct dpp_bootstrap_info *bi)
+{
+	if (!bi)
+		return DPP_METHOD_UNKNOWN;
+
+	switch (bi->type) {
+	case DPP_BOOTSTRAP_QR_CODE:
+		return DPP_METHOD_QR_CODE;
+	case DPP_BOOTSTRAP_PKEX:
+		return DPP_METHOD_PKEX;
+	case DPP_BOOTSTRAP_NFC_URI:
+		return DPP_METHOD_NFC;
+	default:
+		return DPP_METHOD_UNKNOWN;
+	}
 }
 
 
@@ -237,7 +308,7 @@ int dpp_parse_uri_chan_list(struct dpp_bootstrap_info *bi,
 				   "DPP: Ignore unknown URI channel-list channel (opclass=%d channel=%d)",
 				   opclass, channel);
 		} else if (bi->num_freq == DPP_BOOTSTRAP_MAX_FREQ) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Too many channels in URI channel-list - ignore list");
 			bi->num_freq = 0;
 			break;
@@ -254,7 +325,7 @@ int dpp_parse_uri_chan_list(struct dpp_bootstrap_info *bi,
 
 	return 0;
 fail:
-	wpa_printf(MSG_DEBUG, "DPP: Invalid URI channel-list");
+	wpa_printf(MSG_INFO, "DPP: Invalid URI channel-list");
 	return -1;
 }
 
@@ -265,7 +336,7 @@ int dpp_parse_uri_mac(struct dpp_bootstrap_info *bi, const char *mac)
 		return 0;
 
 	if (hwaddr_aton2(mac, bi->mac_addr) < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Invalid URI mac");
+		wpa_printf(MSG_INFO, "DPP: Invalid URI mac");
 		return -1;
 	}
 
@@ -292,7 +363,7 @@ int dpp_parse_uri_info(struct dpp_bootstrap_info *bi, const char *info)
 	bi->info[end - info] = '\0';
 	wpa_printf(MSG_DEBUG, "DPP: URI(information): %s", bi->info);
 	if (!dpp_uri_valid_info(bi->info)) {
-		wpa_printf(MSG_DEBUG, "DPP: Invalid URI information payload");
+		wpa_printf(MSG_INFO, "DPP: Invalid URI information payload");
 		return -1;
 	}
 
@@ -314,7 +385,7 @@ static int dpp_parse_uri_version(struct dpp_bootstrap_info *bi,
 	else if (*version == '3')
 		bi->version = 3;
 	else
-		wpa_printf(MSG_DEBUG, "DPP: Unknown URI version");
+		wpa_printf(MSG_INFO, "DPP: Unknown URI version");
 
 	wpa_printf(MSG_DEBUG, "DPP: URI version: %d", bi->version);
 #endif /* CONFIG_DPP2 */
@@ -336,7 +407,7 @@ static int dpp_parse_uri_pk(struct dpp_bootstrap_info *bi, const char *info)
 
 	data = base64_decode(info, end - info, &data_len);
 	if (!data) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Invalid base64 encoding on URI public-key");
 		return -1;
 	}
@@ -1498,6 +1569,10 @@ void dpp_auth_deinit(struct dpp_authentication *auth)
 
 	if (!auth)
 		return;
+	/* Unexpected state, but the code is so twisty that it could happen
+	 * (auth deinit without us ending/adopting the session elsewhere).
+	 */
+	dpp_session_end(auth->msg_ctx, &auth->sess, DPP_RESULT_SUPERSEDED);
 	dpp_configuration_free(auth->conf_ap);
 	dpp_configuration_free(auth->conf2_ap);
 	dpp_configuration_free(auth->conf_sta);
@@ -1721,7 +1796,7 @@ dpp_build_conf_obj_dpp(struct dpp_authentication *auth,
 	curve = auth->conf->curve;
 	if (dpp_akm_dpp(conf->akm) &&
 	    !dpp_supports_curve(curve->name, auth->peer_bi)) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Enrollee does not support C-sign-key curve (%s) - cannot generate config object",
 			   curve->name);
 		goto fail;
@@ -1731,7 +1806,7 @@ dpp_build_conf_obj_dpp(struct dpp_authentication *auth,
 	else
 		nak_curve = auth->curve;
 	if (!dpp_supports_curve(nak_curve->name, auth->peer_bi)) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Enrollee does not support netAccessKey curve (%s) - cannot generate config object",
 			   nak_curve->name);
 		goto fail;
@@ -1739,7 +1814,7 @@ dpp_build_conf_obj_dpp(struct dpp_authentication *auth,
 
 	akm = conf->akm;
 	if (dpp_akm_ver2(akm) && auth->peer_version < 2) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Convert DPP+legacy credential to DPP-only for peer that does not support version 2");
 		akm = DPP_AKM_DPP;
 	}
@@ -1784,7 +1859,7 @@ dpp_build_conf_obj_dpp(struct dpp_authentication *auth,
 skip_groups:
 #endif /* CONFIG_TESTING_OPTIONS */
 	if (!auth->peer_protocol_key) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No peer protocol key available to build netAccessKey JWK");
 		goto fail;
 	}
@@ -1794,12 +1869,12 @@ skip_groups:
 	    !auth->new_key_received) {
 		if (!dpp_supports_curve(auth->conf->net_access_key_curve->name,
 					auth->peer_bi)) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Enrollee does not support the required netAccessKey curve (%s) - cannot generate config object",
 				   auth->conf->net_access_key_curve->name);
 			goto fail;
 		}
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Peer protocol key curve (%s) does not match the required netAccessKey curve (%s) - %s",
 			   auth->curve->name,
 			   auth->conf->net_access_key_curve->name,
@@ -1815,7 +1890,7 @@ skip_groups:
 #endif /* CONFIG_DPP3 */
 	if (dpp_build_jwk(dppcon, "netAccessKey", auth->peer_protocol_key, NULL,
 			  nak_curve) < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to build netAccessKey JWK");
+		wpa_printf(MSG_INFO, "DPP: Failed to build netAccessKey JWK");
 		goto fail;
 	}
 	if (conf->netaccesskey_expiry) {
@@ -1823,7 +1898,7 @@ skip_groups:
 		char expiry[30];
 
 		if (os_gmtime(conf->netaccesskey_expiry, &tm) < 0) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Failed to generate expiry string");
 			goto fail;
 		}
@@ -1909,7 +1984,7 @@ skip_groups:
 	json_value_sep(buf);
 	if (dpp_build_jwk(buf, "csign", auth->conf->csign, auth->conf->kid,
 			  curve) < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to build csign JWK");
+		wpa_printf(MSG_INFO, "DPP: Failed to build csign JWK");
 		goto fail;
 	}
 #ifdef CONFIG_DPP2
@@ -1917,7 +1992,7 @@ skip_groups:
 		json_value_sep(buf);
 		if (dpp_build_jwk(buf, "ppKey", auth->conf->pp_key, NULL,
 				  curve) < 0) {
-			wpa_printf(MSG_DEBUG, "DPP: Failed to build ppKey JWK");
+			wpa_printf(MSG_INFO, "DPP: Failed to build ppKey JWK");
 			goto fail;
 		}
 	}
@@ -1953,7 +2028,7 @@ out:
 	wpabuf_free(dppcon);
 	return buf;
 fail:
-	wpa_printf(MSG_DEBUG, "DPP: Failed to build configuration object");
+	wpa_printf(MSG_INFO, "DPP: Failed to build configuration object");
 	wpabuf_free(buf);
 	buf = NULL;
 	goto out;
@@ -1972,7 +2047,7 @@ dpp_build_conf_obj_legacy(struct dpp_authentication *auth,
 #ifdef CONFIG_DPP3
 	if (conf->idpass &&
 	    !(auth->enrollee_capabilities & DPP_ENROLLEE_CAPAB_SAE_PW_ID)) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Enrollee does not support SAE Password Identifier - cannot generate config object");
 		return NULL;
 	}
@@ -2023,6 +2098,7 @@ static int dpp_get_peer_bi_id(struct dpp_authentication *auth)
 	bi->id = dpp_next_id(auth->global);
 	dl_list_add(&auth->global->bootstrap, &bi->list);
 	auth->tmp_peer_bi = bi;
+	dpp_session_note_bootstrap_id_peer(&auth->sess, bi->id);
 	return bi->id;
 }
 
@@ -2057,14 +2133,14 @@ dpp_build_conf_obj(struct dpp_authentication *auth, enum dpp_netrole netrole,
 	if (!conf) {
 		if (idx == 0) {
 			if (auth->use_config_query) {
-				wpa_printf(MSG_DEBUG,
+				wpa_printf(MSG_INFO,
 					   "DPP: No configuration available for Enrollee(%s) - waiting for configuration",
 					   dpp_netrole_str(netrole));
 				auth->waiting_config = true;
 				dpp_get_peer_bi_id(auth);
 				return NULL;
 			}
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: No configuration available for Enrollee(%s) - reject configuration request",
 				   dpp_netrole_str(netrole));
 		}
@@ -2073,12 +2149,12 @@ dpp_build_conf_obj(struct dpp_authentication *auth, enum dpp_netrole netrole,
 
 	if (conf->akm == DPP_AKM_DOT1X) {
 		if (!auth->conf) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: No Configurator data available");
 			return NULL;
 		}
 		if (!cert_req && !auth->certbag) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: No certificate data available for dot1x configuration");
 			return NULL;
 		}
@@ -2162,7 +2238,7 @@ forced_status:
 			   auth->conf->net_access_key_curve->name);
 		new_pc = dpp_gen_keypair(auth->conf->net_access_key_curve);
 		if (!new_pc) {
-			wpa_printf(MSG_DEBUG, "DPP: Failed to generate new Pc");
+			wpa_printf(MSG_INFO, "DPP: Failed to generate new Pc");
 			return NULL;
 		}
 		pc = crypto_ec_key_get_pubkey_point(new_pc, 0);
@@ -2228,7 +2304,7 @@ skip_e_nonce:
 		wpabuf_put_le16(clear, wpabuf_len(conf2));
 		wpabuf_put_buf(clear, conf2);
 	} else if (conf2) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Second Config Object available, but peer does not support more than one");
 	}
 	if (env_data) {
@@ -2534,7 +2610,7 @@ dpp_conf_req_rx(struct dpp_authentication *auth, const u8 *attr_start,
 		token = token->child;
 		while (token) {
 			if (token->type != JSON_NUMBER) {
-				wpa_printf(MSG_DEBUG,
+				wpa_printf(MSG_INFO,
 					   "DPP: Invalid bandSupport array member type");
 			} else {
 				wpa_printf(MSG_DEBUG,
@@ -2571,7 +2647,7 @@ dpp_conf_req_rx(struct dpp_authentication *auth, const u8 *attr_start,
 
 		wpa_hexdump_buf(MSG_DEBUG, "DPP: CertificateRequest", cert_req);
 		if (dpp_validate_csr(auth, cert_req) < 0) {
-			wpa_printf(MSG_DEBUG, "DPP: CSR is not valid");
+			wpa_printf(MSG_INFO, "DPP: CSR is not valid");
 			auth->force_conf_resp_status = DPP_STATUS_CSR_BAD;
 			goto cont;
 		}
@@ -2638,7 +2714,7 @@ static int dpp_parse_cred_legacy(struct dpp_config_obj *conf,
 		wpa_hexdump_ascii_key(MSG_DEBUG, "DPP: Legacy passphrase",
 				      pass->string, len);
 		if (dpp_akm_psk(conf->akm) && (len < 8 || len > 63)) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Unexpected pass length %zu for a config object that includes PSK",
 				   len);
 			return -1;
@@ -2652,25 +2728,25 @@ static int dpp_parse_cred_legacy(struct dpp_config_obj *conf,
 #endif /* CONFIG_DPP3 */
 	} else if (psk_hex && psk_hex->type == JSON_STRING) {
 		if (dpp_akm_sae(conf->akm) && !dpp_akm_psk(conf->akm)) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Unexpected psk_hex with akm=sae");
 			return -1;
 		}
 		if (os_strlen(psk_hex->string) != PMK_LEN * 2 ||
 		    hexstr2bin(psk_hex->string, conf->psk, PMK_LEN) < 0) {
-			wpa_printf(MSG_DEBUG, "DPP: Invalid psk_hex encoding");
+			wpa_printf(MSG_INFO, "DPP: Invalid psk_hex encoding");
 			return -1;
 		}
 		wpa_hexdump_key(MSG_DEBUG, "DPP: Legacy PSK",
 				conf->psk, PMK_LEN);
 		conf->psk_set = 1;
 	} else {
-		wpa_printf(MSG_DEBUG, "DPP: No pass or psk_hex strings found");
+		wpa_printf(MSG_INFO, "DPP: No pass or psk_hex strings found");
 		return -1;
 	}
 
 	if (dpp_akm_sae(conf->akm) && !conf->passphrase[0]) {
-		wpa_printf(MSG_DEBUG, "DPP: No pass for sae found");
+		wpa_printf(MSG_INFO, "DPP: No pass for sae found");
 		return -1;
 	}
 
@@ -2688,35 +2764,35 @@ struct crypto_ec_key * dpp_parse_jwk(struct json_token *jwk,
 
 	token = json_get_member(jwk, "kty");
 	if (!token || token->type != JSON_STRING) {
-		wpa_printf(MSG_DEBUG, "DPP: No kty in JWK");
+		wpa_printf(MSG_INFO, "DPP: No kty in JWK");
 		goto fail;
 	}
 	if (os_strcmp(token->string, "EC") != 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Unexpected JWK kty '%s'",
+		wpa_printf(MSG_INFO, "DPP: Unexpected JWK kty '%s'",
 			   token->string);
 		goto fail;
 	}
 
 	token = json_get_member(jwk, "crv");
 	if (!token || token->type != JSON_STRING) {
-		wpa_printf(MSG_DEBUG, "DPP: No crv in JWK");
+		wpa_printf(MSG_INFO, "DPP: No crv in JWK");
 		goto fail;
 	}
 	curve = dpp_get_curve_jwk_crv(token->string);
 	if (!curve) {
-		wpa_printf(MSG_DEBUG, "DPP: Unsupported JWK crv '%s'",
+		wpa_printf(MSG_INFO, "DPP: Unsupported JWK crv '%s'",
 			   token->string);
 		goto fail;
 	}
 
 	x = json_get_member_base64url(jwk, "x");
 	if (!x) {
-		wpa_printf(MSG_DEBUG, "DPP: No x in JWK");
+		wpa_printf(MSG_INFO, "DPP: No x in JWK");
 		goto fail;
 	}
 	wpa_hexdump_buf(MSG_DEBUG, "DPP: JWK x", x);
 	if (wpabuf_len(x) != curve->prime_len) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected JWK x length %u (expected %u for curve %s)",
 			   (unsigned int) wpabuf_len(x),
 			   (unsigned int) curve->prime_len, curve->name);
@@ -2725,12 +2801,12 @@ struct crypto_ec_key * dpp_parse_jwk(struct json_token *jwk,
 
 	y = json_get_member_base64url(jwk, "y");
 	if (!y) {
-		wpa_printf(MSG_DEBUG, "DPP: No y in JWK");
+		wpa_printf(MSG_INFO, "DPP: No y in JWK");
 		goto fail;
 	}
 	wpa_hexdump_buf(MSG_DEBUG, "DPP: JWK y", y);
 	if (wpabuf_len(y) != curve->prime_len) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected JWK y length %u (expected %u for curve %s)",
 			   (unsigned int) wpabuf_len(y),
 			   (unsigned int) curve->prime_len, curve->name);
@@ -2765,19 +2841,19 @@ int dpp_key_expired(const char *timestamp, os_time_t *expiry)
 	 * YYYY-MM-DDTHH:MM:SS+03:00
 	 */
 	if (os_strlen(timestamp) < 19) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Too short timestamp - assume expired key");
 		return 1;
 	}
 	if (sscanf(timestamp, "%04u-%02u-%02uT%02u:%02u:%02u",
 		   &year, &month, &day, &hour, &min, &sec) != 6) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Failed to parse expiration day - assume expired key");
 		return 1;
 	}
 
 	if (os_mktime(year, month, day, hour, min, sec, &utime) < 0) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Invalid date/time information - assume expired key");
 		return 1;
 	}
@@ -2791,7 +2867,7 @@ int dpp_key_expired(const char *timestamp, os_time_t *expiry)
 		/* Adjust local time to UTC */
 		items = sscanf(pos + 1, "%02u:%02u", &hour, &min);
 		if (items < 1) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Invalid time zone designator (%s) - assume expired key",
 				   pos);
 			return 1;
@@ -2807,7 +2883,7 @@ int dpp_key_expired(const char *timestamp, os_time_t *expiry)
 				utime -= 60 * min;
 		}
 	} else {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Invalid time zone designator (%s) - assume expired key",
 			   pos);
 		return 1;
@@ -2816,13 +2892,13 @@ int dpp_key_expired(const char *timestamp, os_time_t *expiry)
 		*expiry = utime;
 
 	if (os_get_time(&now) < 0) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Cannot get current time - assume expired key");
 		return 1;
 	}
 
 	if (now.sec > utime) {
-		wpa_printf(MSG_DEBUG, "DPP: Key has expired (%lu < %lu)",
+		wpa_printf(MSG_INFO, "DPP: Key has expired (%lu < %lu)",
 			   utime, now.sec);
 		return 1;
 	}
@@ -2844,7 +2920,7 @@ static int dpp_parse_connector(struct dpp_authentication *auth,
 
 	root = json_parse((const char *) payload, payload_len);
 	if (!root) {
-		wpa_printf(MSG_DEBUG, "DPP: JSON parsing of connector failed");
+		wpa_printf(MSG_INFO, "DPP: JSON parsing of connector failed");
 		goto fail;
 	}
 
@@ -2858,13 +2934,13 @@ static int dpp_parse_connector(struct dpp_authentication *auth,
 
 		id = json_get_member(token, "groupId");
 		if (!id || id->type != JSON_STRING) {
-			wpa_printf(MSG_DEBUG, "DPP: Missing groupId string");
+			wpa_printf(MSG_INFO, "DPP: Missing groupId string");
 			goto fail;
 		}
 
 		role = json_get_member(token, "netRole");
 		if (!role || role->type != JSON_STRING) {
-			wpa_printf(MSG_DEBUG, "DPP: Missing netRole string");
+			wpa_printf(MSG_INFO, "DPP: Missing netRole string");
 			goto fail;
 		}
 		wpa_printf(MSG_DEBUG,
@@ -2875,7 +2951,7 @@ static int dpp_parse_connector(struct dpp_authentication *auth,
 skip_groups:
 
 	if (!rules) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Connector includes no groups");
 		goto fail;
 	}
@@ -2888,7 +2964,7 @@ skip_groups:
 		wpa_printf(MSG_DEBUG, "DPP: expiry = %s", token->string);
 		if (dpp_key_expired(token->string,
 				    &auth->net_access_key_expiry)) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Connector (netAccessKey) has expired");
 			goto fail;
 		}
@@ -2896,7 +2972,7 @@ skip_groups:
 
 	netkey = json_get_member(root, "netAccessKey");
 	if (!netkey || netkey->type != JSON_OBJECT) {
-		wpa_printf(MSG_DEBUG, "DPP: No netAccessKey object found");
+		wpa_printf(MSG_INFO, "DPP: No netAccessKey object found");
 		goto fail;
 	}
 
@@ -2906,7 +2982,7 @@ skip_groups:
 	dpp_debug_print_key("DPP: Received netAccessKey", key);
 
 	if (crypto_ec_key_cmp(key, auth->own_protocol_key)) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: netAccessKey in connector does not match own protocol key");
 #ifdef CONFIG_TESTING_OPTIONS
 		if (auth->ignore_netaccesskey_mismatch) {
@@ -3002,13 +3078,13 @@ static int dpp_parse_cred_dpp(struct dpp_authentication *auth,
 
 	csign = json_get_member(cred, "csign");
 	if (!csign || csign->type != JSON_OBJECT) {
-		wpa_printf(MSG_DEBUG, "DPP: No csign JWK in JSON");
+		wpa_printf(MSG_INFO, "DPP: No csign JWK in JSON");
 		goto fail;
 	}
 
 	csign_pub = dpp_parse_jwk(csign, &key_curve);
 	if (!csign_pub) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to parse csign JWK");
+		wpa_printf(MSG_INFO, "DPP: Failed to parse csign JWK");
 		goto fail;
 	}
 	dpp_debug_print_key("DPP: Received C-sign-key", csign_pub);
@@ -3017,12 +3093,12 @@ static int dpp_parse_cred_dpp(struct dpp_authentication *auth,
 	if (ppkey && ppkey->type == JSON_OBJECT) {
 		pp_pub = dpp_parse_jwk(ppkey, &pp_curve);
 		if (!pp_pub) {
-			wpa_printf(MSG_DEBUG, "DPP: Failed to parse ppKey JWK");
+			wpa_printf(MSG_INFO, "DPP: Failed to parse ppKey JWK");
 			goto fail;
 		}
 		dpp_debug_print_key("DPP: Received ppKey", pp_pub);
 		if (key_curve != pp_curve) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: C-sign-key and ppKey do not use the same curve");
 			goto fail;
 		}
@@ -3030,7 +3106,7 @@ static int dpp_parse_cred_dpp(struct dpp_authentication *auth,
 
 	token = json_get_member(cred, "signedConnector");
 	if (!token || token->type != JSON_STRING) {
-		wpa_printf(MSG_DEBUG, "DPP: No signedConnector string found");
+		wpa_printf(MSG_INFO, "DPP: No signedConnector string found");
 		goto fail;
 	}
 	wpa_hexdump_ascii(MSG_DEBUG, "DPP: signedConnector",
@@ -3039,7 +3115,7 @@ static int dpp_parse_cred_dpp(struct dpp_authentication *auth,
 
 	if (os_strchr(signed_connector, '"') ||
 	    os_strchr(signed_connector, '\n')) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected character in signedConnector");
 		goto fail;
 	}
@@ -3050,7 +3126,7 @@ static int dpp_parse_cred_dpp(struct dpp_authentication *auth,
 
 	if (dpp_parse_connector(auth, conf,
 				info.payload, info.payload_len) < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to parse connector");
+		wpa_printf(MSG_INFO, "DPP: Failed to parse connector");
 		goto fail;
 	}
 
@@ -3302,7 +3378,7 @@ static int dpp_parse_conf_obj(struct dpp_authentication *auth,
 	}
 
 	if (auth->num_conf_obj == DPP_MAX_CONF_OBJ) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No room for this many Config Objects - ignore this one");
 		ret = 0;
 		goto fail;
@@ -4024,7 +4100,7 @@ static int dpp_configurator_gen_kid(struct dpp_configurator *conf)
 	res = sha256_vector(1, addr, len, conf->kid_hash);
 	wpabuf_free(csign_pub);
 	if (res < 0) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Failed to derive kid for C-sign-key");
 		return -1;
 	}
@@ -4082,7 +4158,7 @@ int dpp_configurator_own_config(struct dpp_authentication *auth,
 	int ret = -1;
 
 	if (!auth->conf) {
-		wpa_printf(MSG_DEBUG, "DPP: No configurator specified");
+		wpa_printf(MSG_INFO, "DPP: No configurator specified");
 		return -1;
 	}
 
@@ -4169,7 +4245,7 @@ int dpp_connector_match_groups(struct json_token *own_root,
 
 	groups = json_get_member(peer_root, "groups");
 	if (!groups || groups->type != JSON_ARRAY) {
-		wpa_printf(MSG_DEBUG, "DPP: No peer groups array found");
+		wpa_printf(MSG_INFO, "DPP: No peer groups array found");
 		return 0;
 	}
 
@@ -4178,14 +4254,14 @@ int dpp_connector_match_groups(struct json_token *own_root,
 
 		id = json_get_member(token, "groupId");
 		if (!id || id->type != JSON_STRING) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Missing peer groupId string");
 			continue;
 		}
 
 		role = json_get_member(token, "netRole");
 		if (!role || role->type != JSON_STRING) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Missing peer groups::netRole string");
 			continue;
 		}
@@ -4213,18 +4289,18 @@ struct json_token * dpp_parse_own_connector(const char *own_connector)
 
 	pos = os_strchr(own_connector, '.');
 	if (!pos) {
-		wpa_printf(MSG_DEBUG, "DPP: Own connector is missing the first dot (.)");
+		wpa_printf(MSG_INFO, "DPP: Own connector is missing the first dot (.)");
 		return NULL;
 	}
 	pos++;
 	end = os_strchr(pos, '.');
 	if (!end) {
-		wpa_printf(MSG_DEBUG, "DPP: Own connector is missing the second dot (.)");
+		wpa_printf(MSG_INFO, "DPP: Own connector is missing the second dot (.)");
 		return NULL;
 	}
 	own_conn = base64_url_decode(pos, end - pos, &own_conn_len);
 	if (!own_conn) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Failed to base64url decode own signedConnector JWS Payload");
 		return NULL;
 	}
@@ -4232,7 +4308,7 @@ struct json_token * dpp_parse_own_connector(const char *own_connector)
 	own_root = json_parse((const char *) own_conn, own_conn_len);
 	os_free(own_conn);
 	if (!own_root)
-		wpa_printf(MSG_DEBUG, "DPP: Failed to parse local connector");
+		wpa_printf(MSG_INFO, "DPP: Failed to parse local connector");
 
 	return own_root;
 }
@@ -4280,13 +4356,13 @@ dpp_peer_intro(struct dpp_introduction *intro, const char *own_connector,
 
 	root = json_parse((const char *) info.payload, info.payload_len);
 	if (!root) {
-		wpa_printf(MSG_DEBUG, "DPP: JSON parsing of connector failed");
+		wpa_printf(MSG_INFO, "DPP: JSON parsing of connector failed");
 		ret = DPP_STATUS_INVALID_CONNECTOR;
 		goto fail;
 	}
 
 	if (!dpp_connector_match_groups(own_root, root, false)) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Peer connector does not include compatible group netrole with own connector");
 		ret = DPP_STATUS_NO_MATCH;
 		goto fail;
@@ -4299,7 +4375,7 @@ dpp_peer_intro(struct dpp_introduction *intro, const char *own_connector,
 	} else {
 		wpa_printf(MSG_DEBUG, "DPP: expiry = %s", token->string);
 		if (dpp_key_expired(token->string, expiry)) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Connector (netAccessKey) has expired");
 			ret = DPP_STATUS_INVALID_CONNECTOR;
 			goto fail;
@@ -4316,7 +4392,7 @@ dpp_peer_intro(struct dpp_introduction *intro, const char *own_connector,
 
 	netkey = json_get_member(root, "netAccessKey");
 	if (!netkey || netkey->type != JSON_OBJECT) {
-		wpa_printf(MSG_DEBUG, "DPP: No netAccessKey object found");
+		wpa_printf(MSG_INFO, "DPP: No netAccessKey object found");
 		ret = DPP_STATUS_INVALID_CONNECTOR;
 		goto fail;
 	}
@@ -4329,7 +4405,7 @@ dpp_peer_intro(struct dpp_introduction *intro, const char *own_connector,
 	dpp_debug_print_key("DPP: Received netAccessKey", intro->peer_key);
 
 	if (own_curve != curve) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Mismatching netAccessKey curves (%s != %s)",
 			   own_curve->name, curve->name);
 		ret = DPP_STATUS_INVALID_CONNECTOR;
@@ -4514,7 +4590,7 @@ static int dpp_parse_supported_curves_list(struct dpp_bootstrap_info *bi,
 		} else if (os_strcmp(token, "BP-512") == 0) {
 			curves |= BIT(DPP_BOOTSTRAP_CURVE_BP_512);
 		} else {
-			wpa_printf(MSG_DEBUG, "DPP: Unsupported curve '%s'",
+			wpa_printf(MSG_INFO, "DPP: Unsupported curve '%s'",
 				   token);
 			return -1;
 		}
@@ -4808,13 +4884,13 @@ static int dpp_nfc_update_bi_channel(struct dpp_bootstrap_info *own_bi,
 		}
 	}
 	if (!freq) {
-		wpa_printf(MSG_DEBUG, "DPP: No common channel found");
+		wpa_printf(MSG_INFO, "DPP: No common channel found");
 		return -1;
 	}
 
 	mode = ieee80211_freq_to_channel_ext(freq, 0, 0, &op_class, &channel);
 	if (mode == NUM_HOSTAPD_MODES) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Could not determine operating class or channel number for %u MHz",
 			   freq);
 	}
@@ -4898,7 +4974,7 @@ int dpp_configurator_add(struct dpp_global *dpp, const char *cmd)
 	if (curve) {
 		net_access_key_curve = dpp_get_curve_name(curve);
 		if (!net_access_key_curve) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Unsupported net_access_key_curve: %s",
 				   curve);
 			goto fail;
@@ -5284,3 +5360,33 @@ struct wpabuf * dpp_build_pb_announcement_resp(struct dpp_bootstrap_info *bi,
 }
 
 #endif /* CONFIG_DPP3 */
+
+bool dpp_is_valid_type(int val)
+{
+	switch (val) {
+	case DPP_PA_AUTHENTICATION_REQ:
+	case DPP_PA_AUTHENTICATION_RESP:
+	case DPP_PA_AUTHENTICATION_CONF:
+	case DPP_PA_PEER_DISCOVERY_REQ:
+	case DPP_PA_PEER_DISCOVERY_RESP:
+	case DPP_PA_PKEX_V1_EXCHANGE_REQ:
+	case DPP_PA_PKEX_EXCHANGE_RESP:
+	case DPP_PA_PKEX_COMMIT_REVEAL_REQ:
+	case DPP_PA_PKEX_COMMIT_REVEAL_RESP:
+	case DPP_PA_CONFIGURATION_RESULT:
+	case DPP_PA_CONNECTION_STATUS_RESULT:
+	case DPP_PA_PRESENCE_ANNOUNCEMENT:
+	case DPP_PA_RECONFIG_ANNOUNCEMENT:
+	case DPP_PA_RECONFIG_AUTH_REQ:
+	case DPP_PA_RECONFIG_AUTH_RESP:
+	case DPP_PA_RECONFIG_AUTH_CONF:
+	case DPP_PA_PKEX_EXCHANGE_REQ:
+	case DPP_PA_PB_PRESENCE_ANNOUNCEMENT:
+	case DPP_PA_PB_PRESENCE_ANNOUNCEMENT_RESP:
+	case DPP_PA_PRIV_PEER_INTRO_QUERY:
+	case DPP_PA_PRIV_PEER_INTRO_NOTIFY:
+	case DPP_PA_PRIV_PEER_INTRO_UPDATE:
+		return true;
+	}
+	return false;
+}

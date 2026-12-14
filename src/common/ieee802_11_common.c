@@ -16,6 +16,7 @@
 #include "qca-vendor.h"
 #include "ieee802_11_defs.h"
 #include "ieee802_11_common.h"
+#include "utils/morse.h"
 
 
 static int ieee802_11_parse_vendor_specific(const u8 *pos, size_t elen,
@@ -1433,6 +1434,40 @@ enum hostapd_hw_mode ieee80211_freq_to_chan(int freq, u8 *channel)
 
 
 /**
+ * ieee80211_freq_to_display_chan - Convert a frequency into a channel number
+ * for logging/display purposes only (e.g. control interface events).
+ * @freq: Frequency (MHz) to convert
+ * @freq_offset: Frequency offset (kHz), currently unused
+ * @country: Country code, or NULL
+ * Returns: Channel number, or -1 if the frequency could not be mapped
+ */
+int ieee80211_freq_to_display_chan(unsigned int freq, unsigned int freq_offset,
+				   const char *country)
+{
+	u8 channel;
+
+	(void) freq_offset;
+
+	if (!freq)
+		return -1;
+
+#ifdef CONFIG_MORSE_5GHZ_MAPPED
+	{
+		int chan = morse_ht_freq_to_s1g_chan(freq, (char *) country);
+
+		if (chan != MORSE_S1G_RETURN_ERROR)
+			return chan;
+	}
+#endif /* CONFIG_MORSE_5GHZ_MAPPED */
+
+	if (ieee80211_freq_to_chan(freq, &channel) != NUM_HOSTAPD_MODES)
+		return channel;
+
+	return -1;
+}
+
+
+/**
  * ieee80211_freq_to_channel_ext - Convert frequency into channel info
  * for HT40, VHT, and HE. DFS channels are not covered.
  * @freq: Frequency (MHz) to convert
@@ -2100,7 +2135,9 @@ int ieee80211_chan_to_freq_khz(const char *country, u8 op_class, u8 chan)
  */
 int ieee80211_chan_to_freq(const char *country, u8 op_class, u8 chan)
 {
-	return KHZ_TO_MHZ(ieee80211_chan_to_freq_khz(country, op_class, chan));
+	int freq_khz = ieee80211_chan_to_freq_khz(country, op_class, chan);
+
+	return freq_khz < 0 ? -1 : KHZ_TO_MHZ(freq_khz);
 }
 
 

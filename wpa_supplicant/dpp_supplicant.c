@@ -21,6 +21,7 @@
 #include "common/dpp.h"
 #include "common/gas.h"
 #include "common/gas_server.h"
+#include "common/ieee802_11_common.h"
 #include "crypto/random.h"
 #include "rsn_supp/wpa.h"
 #include "rsn_supp/pmksa_cache.h"
@@ -38,10 +39,8 @@
 #define DEFAULT_CHIRP_FOREVER_START_DELAY_S     (2)
 #define CHIRP_FOREVER_WATCHDOG_INTERVAL_S       (30)
 #define CHIRP_TX_STATUS_TIMEOUT_S               (5)
-#endif
-#ifdef CONFIG_DPP3
-#define PUSH_BUTTON_CHIRP_FOREVER_START_DELAY_S (30)
-#define PUSH_BUTTON_RETRY_SCAN_DWELL_TU         (200)
+#define DPP_RETRY_SCAN_DWELL_TU                 (200)
+#define DPP_PRESENCE_ANNOUNCEMENT_SCAN_TRIES    (2)
 #endif
 
 static int wpas_dpp_listen_start(struct wpa_supplicant *wpa_s,
@@ -65,6 +64,9 @@ wpas_dpp_tx_pkex_status(struct wpa_supplicant *wpa_s,
 			const u8 *data, size_t data_len,
 			enum offchannel_send_action_result result);
 static void wpas_dpp_gas_client_timeout(void *eloop_ctx, void *timeout_ctx);
+static struct dpp_bootstrap_info *
+wpas_dpp_pkex_finish(struct wpa_supplicant *wpa_s, const u8 *peer,
+		     unsigned int freq, unsigned int freq_offset);
 #ifdef CONFIG_DPP2
 static void wpas_dpp_reconfig_reply_wait_timeout(void *eloop_ctx,
 						 void *timeout_ctx);
@@ -72,10 +74,14 @@ static void wpas_dpp_start_gas_client(struct wpa_supplicant *wpa_s);
 static int wpas_dpp_process_conf_obj(void *ctx,
 				     struct dpp_authentication *auth);
 static bool wpas_dpp_tcp_msg_sent(void *ctx, struct dpp_authentication *auth);
+static void wpas_dpp_chirp_scan_res_handler(struct wpa_supplicant *wpa_s,
+					    struct wpa_scan_results *scan_res);
 #endif /* CONFIG_DPP2 */
 #ifdef CONFIG_DPP3
 static void wpas_dpp_pb_next(void *eloop_ctx, void *timeout_ctx);
 static void wpas_dpp_pb_discovery_t2e(void *eloop_ctx, void *timeout_ctx);
+static void wpas_dpp_pb_scan_res_handler(struct wpa_supplicant *wpa_s,
+					 struct wpa_scan_results *scan_res);
 #endif /* CONFIG_DPP3 */
 
 static const u8 broadcast[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
@@ -83,6 +89,78 @@ static const u8 broadcast[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 /* Use a hardcoded Transaction ID 1 in Peer Discovery frames since there is only
  * a single transaction in progress at any point in time. */
 static const u8 TRANSACTION_ID = 1;
+
+
+/* Absolute frequency in kHz, as reported to the user in DPP-RESULT. */
+static unsigned int wpas_dpp_sess_freq_khz(unsigned int freq,
+					   unsigned int freq_offset)
+{
+	if (!freq)
+		return 0;
+	return freq * 1000 + freq_offset;
+}
+
+
+static enum dpp_tx_status
+wpas_dpp_tx_status_to_session(enum offchannel_send_action_result result)
+{
+	switch (result) {
+	case OFFCHANNEL_SEND_ACTION_SUCCESS:
+		return DPP_TX_ACKED;
+	case OFFCHANNEL_SEND_ACTION_NO_ACK:
+		return DPP_TX_NO_ACK;
+	default:
+		return DPP_TX_FAILED;
+	}
+}
+
+
+/* Get the session log for an exchange that is under way. Chirping does not
+ * count: the chirp log outlives the chirp so an authentication can adopt it.
+ */
+static struct dpp_session *
+wpas_dpp_exchange_sess(struct wpa_supplicant *wpa_s)
+{
+	if (wpa_s->dpp_auth && wpa_s->dpp_auth->sess.active)
+		return &wpa_s->dpp_auth->sess;
+	if (wpa_s->dpp_pkex && wpa_s->dpp_pkex->sess.active)
+		return &wpa_s->dpp_pkex->sess;
+	if (wpa_s->dpp_handover_sess.active)
+		return &wpa_s->dpp_handover_sess;
+	if (wpa_s->dpp_pb_sess.active)
+		return &wpa_s->dpp_pb_sess;
+	return NULL;
+}
+
+
+/* Is the PKEX in flight the one the push button flow set up? Called from the
+ * shared PKEX path, so it has to answer without CONFIG_DPP3 too.
+ */
+static bool wpas_dpp_pkex_is_pb(struct wpa_supplicant *wpa_s)
+{
+#ifdef CONFIG_DPP3
+	return wpa_s->dpp_pb_bi && wpa_s->dpp_pkex_bi == wpa_s->dpp_pb_bi;
+#else /* CONFIG_DPP3 */
+	return false;
+#endif /* CONFIG_DPP3 */
+}
+
+
+/* See dpp_session_resolve_frame(). */
+static struct dpp_session *
+wpas_dpp_frame_sess(struct wpa_supplicant *wpa_s, const u8 *peer, u8 pa_type)
+{
+	struct dpp_session *sessions[] = {
+		wpa_s->dpp_auth ? &wpa_s->dpp_auth->sess : NULL,
+		wpa_s->dpp_pkex ? &wpa_s->dpp_pkex->sess : NULL,
+		&wpa_s->dpp_handover_sess,
+		&wpa_s->dpp_pb_sess,
+		&wpa_s->dpp_chirp_sess,
+	};
+
+	return dpp_session_resolve_frame(sessions, ARRAY_SIZE(sessions), peer,
+					 pa_type);
+}
 
 
 /**
@@ -105,9 +183,12 @@ int wpas_dpp_qr_code(struct wpa_supplicant *wpa_s, const char *cmd)
 		wpa_printf(MSG_DEBUG,
 			   "DPP: Sending out pending authentication response");
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
-			" freq=%u freq_offset=%u type=%d",
+			" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
 			MAC2STR(auth->peer_mac_addr), auth->curr_freq, auth->curr_freq_offset,
-			DPP_PA_AUTHENTICATION_RESP);
+			ieee80211_freq_to_display_chan(auth->curr_freq, auth->curr_freq_offset,
+						       wpa_s->conf->country),
+			DPP_PA_AUTHENTICATION_RESP,
+			dpp_pa_frame_type_txt(DPP_PA_AUTHENTICATION_RESP));
 		offchannel_send_action(wpa_s, auth->curr_freq, auth->curr_freq_offset,
 				       auth->peer_mac_addr, wpa_s->own_addr,
 				       broadcast,
@@ -236,12 +317,15 @@ static void wpas_dpp_auth_resp_retry_timeout(void *eloop_ctx, void *timeout_ctx)
 	if (!auth || !auth->resp_msg)
 		return;
 
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_INFO,
 		   "DPP: Retry Authentication Response after timeout");
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
-		" freq=%u freq_offset=%u type=%d",
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
 		MAC2STR(auth->peer_mac_addr), auth->curr_freq, auth->curr_freq_offset,
-		DPP_PA_AUTHENTICATION_RESP);
+		ieee80211_freq_to_display_chan(auth->curr_freq, auth->curr_freq_offset,
+					       wpa_s->conf->country),
+		DPP_PA_AUTHENTICATION_RESP,
+		dpp_pa_frame_type_txt(DPP_PA_AUTHENTICATION_RESP));
 	offchannel_send_action(wpa_s, auth->curr_freq, auth->curr_freq_offset,
 			       auth->peer_mac_addr, wpa_s->own_addr, broadcast,
 			       wpabuf_head(auth->resp_msg),
@@ -266,6 +350,7 @@ static void wpas_dpp_auth_resp_retry(struct wpa_supplicant *wpa_s)
 	if (auth->auth_resp_tries >= max_tries) {
 		wpa_printf(MSG_INFO, "DPP: No confirm received from initiator - stopping exchange");
 		offchannel_send_action_done(wpa_s);
+		dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_AUTH_NO_CONFIRM);
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
 		return;
@@ -281,7 +366,7 @@ static void wpas_dpp_auth_resp_retry(struct wpa_supplicant *wpa_s)
 			wait_time = 100;
 	}
 
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_INFO,
 		   "DPP: Schedule retransmission of Authentication Response frame in %u ms",
 		wait_time);
 	eloop_cancel_timeout(wpas_dpp_auth_resp_retry_timeout, wpa_s, NULL);
@@ -302,6 +387,95 @@ static void wpas_dpp_try_to_connect(struct wpa_supplicant *wpa_s)
 	wpa_s->normal_scans = 0;
 	wpa_supplicant_cancel_sched_scan(wpa_s);
 	wpa_supplicant_req_scan(wpa_s, 0, 0);
+}
+
+
+static bool wpas_dpp_in_progress(struct wpa_supplicant *wpa_s)
+{
+	if (wpa_s->dpp_auth && !wpa_s->dpp_auth->num_conf_obj)
+		return true;
+	if (wpa_s->dpp_pkex || wpa_s->dpp_listen_freq)
+		return true;
+#ifdef CONFIG_DPP2
+	if (wpa_s->dpp_chirp_bi || wpa_s->dpp_chirp_freq_khz)
+		return true;
+#endif /* CONFIG_DPP2 */
+#ifdef CONFIG_DPP3
+	if ((wpa_s->dpp_pb_time.sec || wpa_s->dpp_pb_time.usec) &&
+	    !wpa_s->dpp_pb_discovery_done)
+		return true;
+#endif /* CONFIG_DPP3 */
+	return false;
+}
+
+
+static void wpas_dpp_resume_connection(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+
+	if (wpas_dpp_defer_connection(wpa_s))
+		return;
+	wpa_printf(MSG_DEBUG, "DPP: Resume connection attempts with a new scan");
+	wpa_supplicant_req_scan(wpa_s, 0, 0);
+}
+
+
+/* Defer station mode connection attempts (scans, scheduled scans and
+ * associations) while DPP is active, since they need channel changes that can
+ * conflict with DPP's (e.g. the driver may refuse a channel change during a
+ * scheduled scan). Once DPP is done, connecting resumes with a new scan.
+ *
+ * This polls rather than calling wpa_supplicant_req_scan() again, because a
+ * pending scan request would make chirping postpone its own channel list scan
+ * indefinitely (see wpas_dpp_chirp_next()).
+ */
+bool wpas_dpp_defer_connection(struct wpa_supplicant *wpa_s)
+{
+	if (wpa_s->wpa_state == WPA_COMPLETED || !wpas_dpp_in_progress(wpa_s))
+		return false;
+
+	if (!eloop_is_timeout_registered(wpas_dpp_resume_connection, wpa_s,
+					 NULL)) {
+		wpa_dbg(wpa_s, MSG_DEBUG,
+			"DPP: Delay connection attempts while DPP is in progress");
+		eloop_register_timeout(1, 0, wpas_dpp_resume_connection, wpa_s,
+				       NULL);
+	}
+	return true;
+}
+
+
+/* Whether the scan about to run was requested by DPP itself (to build the
+ * chirp or push button channel list).
+ */
+bool wpas_dpp_own_scan(struct wpa_supplicant *wpa_s)
+{
+#ifdef CONFIG_DPP2
+	if (wpa_s->scan_res_handler == wpas_dpp_chirp_scan_res_handler)
+		return true;
+#endif /* CONFIG_DPP2 */
+#ifdef CONFIG_DPP3
+	if (wpa_s->scan_res_handler == wpas_dpp_pb_scan_res_handler)
+		return true;
+#endif /* CONFIG_DPP3 */
+	return false;
+}
+
+
+static void wpas_dpp_leave_network(struct wpa_supplicant *wpa_s)
+{
+	if (wpa_s->wpa_state >= WPA_AUTHENTICATING) {
+		wpa_printf(MSG_INFO, "DPP: Disconnect while DPP is in progress");
+		wpa_s->own_disconnect_req = 1;
+		wpa_supplicant_deauthenticate(wpa_s,
+					      WLAN_REASON_DEAUTH_LEAVING);
+	}
+
+	/* Regardless of whether it makes sense to deauth, we kick off
+	 * a defer_connection to guarantee that we do a scan once any
+	 * in progress DPP has finished.
+	 */
+	wpas_dpp_defer_connection(wpa_s);
 }
 
 
@@ -354,7 +528,7 @@ static void wpas_dpp_conn_status_result_timeout(void *eloop_ctx,
 	if (no_conn_status_requested)
 		return;
 
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_INFO,
 		   "DPP: Connection timeout - report Connection Status Result");
 	if (wpa_s->suitable_network)
 		result = DPP_STATUS_AUTH_FAILURE;
@@ -465,15 +639,20 @@ void wpas_dpp_send_conn_status_result(struct wpa_supplicant *wpa_s,
 					   channel_list);
 	os_free(channel_list_buf);
 	if (!msg) {
+		dpp_session_end(wpa_s, &auth->sess,
+				DPP_RESULT_FRAME_BUILD_FAILED);
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
 		return;
 	}
 
 	wpa_msg(wpa_s, MSG_INFO,
-		DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u  type=%d",
+		DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
 		MAC2STR(auth->peer_mac_addr), auth->curr_freq, auth->curr_freq_offset,
-		DPP_PA_CONNECTION_STATUS_RESULT);
+		ieee80211_freq_to_display_chan(auth->curr_freq, auth->curr_freq_offset,
+					       wpa_s->conf->country),
+		DPP_PA_CONNECTION_STATUS_RESULT,
+		dpp_pa_frame_type_txt(DPP_PA_CONNECTION_STATUS_RESULT));
 	offchannel_send_action(wpa_s, auth->curr_freq, auth->curr_freq_offset,
 			       auth->peer_mac_addr, wpa_s->own_addr, broadcast,
 			       wpabuf_head(msg), wpabuf_len(msg),
@@ -563,6 +742,8 @@ static void wpas_dpp_tx_status(struct wpa_supplicant *wpa_s,
 {
 	const char *res_txt;
 	struct dpp_authentication *auth = wpa_s->dpp_auth;
+	struct dpp_session *sess;
+	u8 pa_type = data_len > 7 ? data[7] : 0xff;
 
 	res_txt = result == OFFCHANNEL_SEND_ACTION_SUCCESS ? "SUCCESS" :
 		(result == OFFCHANNEL_SEND_ACTION_NO_ACK ? "no-ACK" :
@@ -571,8 +752,15 @@ static void wpas_dpp_tx_status(struct wpa_supplicant *wpa_s,
 		   " dst=" MACSTR " result=%s",
 		   freq, freq_offset, MAC2STR(dst), res_txt);
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX_STATUS "dst=" MACSTR
-		" freq=%u freq_offset=%u result=%s",
-		MAC2STR(dst), freq, freq_offset, res_txt);
+		" freq=%u freq_offset=%u chan=%d result=%s",
+		MAC2STR(dst), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		res_txt);
+
+	sess = wpas_dpp_frame_sess(wpa_s, dst, pa_type);
+	dpp_session_note_tx(sess, dst, wpas_dpp_sess_freq_khz(freq, freq_offset),
+			     wpas_dpp_tx_status_to_session(result),
+			     wpa_s->conf->country);
 
 	if (!wpa_s->dpp_auth) {
 		wpa_printf(MSG_DEBUG,
@@ -582,7 +770,12 @@ static void wpas_dpp_tx_status(struct wpa_supplicant *wpa_s,
 
 	if (auth->conf_result_pending_tx) {
 		auth->conf_result_pending_tx = 0;
+		/* Report success regardless of whether we successfully transmitted,
+		 * since from our perspective we got everything we needed
+		 * (even though the other side will fail).
+		 */
 		MORSE_DPP_EVT_CALL_NOARGS(MORSE_DPP_EVT_CONF_RESULT_TX);
+		dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_SUCCESS);
 	}
 
 #ifdef CONFIG_DPP2
@@ -601,6 +794,7 @@ static void wpas_dpp_tx_status(struct wpa_supplicant *wpa_s,
 				15, 0, wpas_dpp_conn_status_result_timeout,
 				wpa_s, NULL);
 		} else {
+			dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_SUCCESS);
 			dpp_auth_deinit(wpa_s->dpp_auth);
 			wpa_s->dpp_auth = NULL;
 		}
@@ -622,6 +816,8 @@ static void wpas_dpp_tx_status(struct wpa_supplicant *wpa_s,
 				     wpa_s, NULL);
 #endif /* CONFIG_DPP2 */
 		offchannel_send_action_done(wpa_s);
+		dpp_session_end(wpa_s, &auth->sess,
+				dpp_session_stall_reason(&auth->sess));
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
 		return;
@@ -719,6 +915,8 @@ static void wpas_dpp_reply_wait_timeout(void *eloop_ctx, void *timeout_ctx)
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_AUTH_INIT_FAILED);
 		MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_AUTH_FAILURE, auth_failure,
 				   .reason = MORSE_DPP_AUTH_FAILURE_NO_RESPONSE);
+		dpp_session_end(wpa_s, &auth->sess,
+				DPP_RESULT_AUTH_NO_RESPONSE);
 		offchannel_send_action_done(wpa_s);
 		wpas_dpp_listen_stop(wpa_s);
 		dpp_auth_deinit(auth);
@@ -775,6 +973,7 @@ static void wpas_dpp_auth_conf_wait_timeout(void *eloop_ctx, void *timeout_ctx)
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_FAIL "No Auth Confirm received");
 	MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_AUTH_FAILURE, auth_failure,
 			   .reason = MORSE_DPP_AUTH_FAILURE_NO_CONFIRM);
+	dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_AUTH_NO_CONFIRM);
 	offchannel_send_action_done(wpa_s);
 	dpp_auth_deinit(auth);
 	wpa_s->dpp_auth = NULL;
@@ -806,7 +1005,7 @@ static void wpas_dpp_init_timeout(void *eloop_ctx, void *timeout_ctx)
 
 	if (!wpa_s->dpp_auth)
 		return;
-	wpa_printf(MSG_DEBUG, "DPP: Retry initiation after timeout");
+	wpa_printf(MSG_INFO, "DPP: Retry initiation after timeout");
 	wpas_dpp_auth_init_next(wpa_s);
 }
 
@@ -839,6 +1038,8 @@ static int wpas_dpp_auth_init_next(struct wpa_supplicant *wpa_s)
 			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_AUTH_INIT_FAILED);
 			MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_AUTH_FAILURE, auth_failure,
 					   .reason = MORSE_DPP_AUTH_FAILURE_INIT_FAILED);
+			dpp_session_end(wpa_s, &auth->sess,
+					DPP_RESULT_AUTH_INIT_FAILED);
 			eloop_cancel_timeout(wpas_dpp_reply_wait_timeout,
 					     wpa_s, NULL);
 			offchannel_send_action_done(wpa_s);
@@ -859,7 +1060,7 @@ static int wpas_dpp_auth_init_next(struct wpa_supplicant *wpa_s)
 			wait_time = 0;
 		else
 			wait_time -= used;
-		wpa_printf(MSG_DEBUG, "DPP: Next init attempt in %u ms",
+		wpa_printf(MSG_INFO, "DPP: Next init attempt in %u ms",
 			   wait_time);
 		eloop_register_timeout(wait_time / 1000,
 				       (wait_time % 1000) * 1000,
@@ -894,8 +1095,11 @@ static int wpas_dpp_auth_init_next(struct wpa_supplicant *wpa_s)
 			   "DPP: Initiate on %u MHz and move to neg_freq %u MHz for response",
 			   freq, auth->neg_freq);
 	}
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u type=%d",
-		MAC2STR(dst), freq, DPP_PA_AUTHENTICATION_REQ);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u chan=%d type=%d type_str=%s",
+		MAC2STR(dst), freq,
+		ieee80211_freq_to_display_chan(freq, 0, wpa_s->conf->country),
+		DPP_PA_AUTHENTICATION_REQ,
+		dpp_pa_frame_type_txt(DPP_PA_AUTHENTICATION_REQ));
 	auth->auth_req_ack = 0;
 	os_get_reltime(&wpa_s->dpp_last_init);
 	return offchannel_send_action(wpa_s, freq, 0, dst,
@@ -1024,6 +1228,8 @@ int wpas_dpp_auth_init(struct wpa_supplicant *wpa_s, const char *cmd)
 				     wpa_s, NULL);
 #endif /* CONFIG_DPP2 */
 		offchannel_send_action_done(wpa_s);
+		dpp_session_end(wpa_s, &wpa_s->dpp_auth->sess,
+				DPP_RESULT_REPLACED_BY_AUTH);
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
 	}
@@ -1042,6 +1248,18 @@ int wpas_dpp_auth_init(struct wpa_supplicant *wpa_s, const char *cmd)
 
 	if (!is_zero_ether_addr(peer_bi->mac_addr))
 		os_memcpy(auth->peer_mac_addr, peer_bi->mac_addr, ETH_ALEN);
+
+	if (!dpp_session_adopt(wpa_s, &auth->sess, &wpa_s->dpp_handover_sess,
+			       auth->peer_mac_addr))
+		dpp_session_begin(wpa_s, &auth->sess,
+				  tcp ? DPP_METHOD_TCP :
+				  dpp_bootstrap_session_method(peer_bi),
+				  auth->configurator ? DPP_ROLE_CONFIGURATOR :
+				  DPP_ROLE_ENROLLEE);
+	dpp_session_note_peer(&auth->sess, auth->peer_mac_addr);
+	dpp_session_note_bootstrap_id_peer(&auth->sess, peer_bi->id);
+	if (own_bi)
+		dpp_session_note_bootstrap_id_own(&auth->sess, own_bi->id);
 
 #ifdef CONFIG_DPP2
 	if (tcp)
@@ -1112,7 +1330,7 @@ static void dpp_start_listen_cb(struct wpa_radio_work *work, int deinit)
 
 	if (wpa_drv_remain_on_channel(wpa_s, lwork->freq, lwork->freq_offset,
 				      wpa_s->max_remain_on_chan) < 0) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Failed to request the driver to remain on channel (%u MHz) for listen",
 			   lwork->freq);
 		wpa_s->dpp_listen_freq = 0;
@@ -1238,9 +1456,13 @@ static void wpas_dpp_tx_auth_resp(struct wpa_supplicant *wpa_s)
 	if (!auth)
 		return;
 
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
 		MAC2STR(auth->peer_mac_addr), auth->curr_freq, auth->curr_freq_offset,
-		DPP_PA_AUTHENTICATION_RESP);
+		ieee80211_freq_to_display_chan(auth->curr_freq, auth->curr_freq_offset,
+					       wpa_s->conf->country),
+		DPP_PA_AUTHENTICATION_RESP,
+		dpp_pa_frame_type_txt(DPP_PA_AUTHENTICATION_RESP));
 	offchannel_send_action(wpa_s, auth->curr_freq, auth->curr_freq_offset,
 			       auth->peer_mac_addr, wpa_s->own_addr, broadcast,
 			       wpabuf_head(auth->resp_msg),
@@ -1309,6 +1531,23 @@ void wpas_dpp_cancel_remain_on_channel_cb(struct wpa_supplicant *wpa_s,
 }
 
 
+/* Ends whichever of dpp_handover_sess / dpp_chirp_sess this peer's frame
+ * actually belongs to (bound to this peer, or still unbound), if any.
+ * Used when giving up on an incoming Authentication Request so that a
+ * pending PKEX/chirp outcome that led up to it is not left unreported.
+ */
+static void wpas_dpp_end_pending_sess(struct wpa_supplicant *wpa_s,
+				      const u8 *peer, enum dpp_result result)
+{
+	struct dpp_session tmp;
+
+	os_memset(&tmp, 0, sizeof(tmp));
+	if (dpp_session_adopt(wpa_s, &tmp, &wpa_s->dpp_handover_sess, peer) ||
+	    dpp_session_adopt(wpa_s, &tmp, &wpa_s->dpp_chirp_sess, peer))
+		dpp_session_end(wpa_s, &tmp, result);
+}
+
+
 static void wpas_dpp_rx_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 				 const u8 *hdr, const u8 *buf, size_t len,
 				 unsigned int freq, unsigned int freq_offset)
@@ -1358,9 +1597,26 @@ static void wpas_dpp_rx_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 	}
 
 	if (own_bi->type == DPP_BOOTSTRAP_PKEX) {
+		if ((!peer_bi || peer_bi->type != DPP_BOOTSTRAP_PKEX) &&
+		    wpa_s->dpp_pkex_wait_auth_req && wpa_s->dpp_pkex &&
+		    !wpa_s->dpp_pkex->initiator &&
+		    !memcmp(src, wpa_s->dpp_pkex->peer_mac, ETH_ALEN)) {
+			/* This Auth Request could not exist unless our PKEX
+			 * Commit-Reveal Response reached the peer, even though
+			 * the local TX status reported no ACK. Finish PKEX now
+			 * instead of dropping the peer's bootstrapping key. */
+			wpa_printf(MSG_DEBUG,
+				"DPP: Finish PKEX despite no-ACK since Auth"
+				" Request from peer implies it worked");
+			peer_bi = wpas_dpp_pkex_finish(wpa_s, src, freq,
+							freq_offset);
+		}
+
 		if (!peer_bi || peer_bi->type != DPP_BOOTSTRAP_PKEX) {
 			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_FAIL
 				"No matching peer bootstrapping key found for PKEX - ignore message");
+			wpas_dpp_end_pending_sess(wpa_s, src,
+						  DPP_RESULT_PKEX_CODE_MISMATCH);
 			return;
 		}
 
@@ -1368,6 +1624,8 @@ static void wpas_dpp_rx_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 			      SHA256_MAC_LEN) != 0) {
 			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_FAIL
 				"Mismatching peer PKEX bootstrapping key - ignore message");
+			wpas_dpp_end_pending_sess(wpa_s, src,
+						  DPP_RESULT_PKEX_CODE_MISMATCH);
 			return;
 		}
 	}
@@ -1375,6 +1633,7 @@ static void wpas_dpp_rx_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 	if (wpa_s->dpp_auth) {
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_FAIL
 			"Already in DPP authentication exchange - ignore new one");
+		wpas_dpp_end_pending_sess(wpa_s, src, DPP_RESULT_ABORTED);
 		return;
 	}
 
@@ -1388,6 +1647,8 @@ static void wpas_dpp_rx_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 					  peer_bi, own_bi, freq, freq_offset, hdr, buf, len);
 	if (!wpa_s->dpp_auth) {
 		wpa_printf(MSG_DEBUG, "DPP: No response generated");
+		wpas_dpp_end_pending_sess(wpa_s, src,
+					  DPP_RESULT_AUTH_INIT_FAILED);
 		return;
 	}
 	wpas_dpp_set_testing_options(wpa_s, wpa_s->dpp_auth);
@@ -1395,9 +1656,26 @@ static void wpas_dpp_rx_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 				 wpa_s->dpp_configurator_params) < 0) {
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
+		wpas_dpp_end_pending_sess(wpa_s, src,
+					  DPP_RESULT_AUTH_INIT_FAILED);
 		return;
 	}
 	os_memcpy(wpa_s->dpp_auth->peer_mac_addr, src, ETH_ALEN);
+
+	if (!dpp_session_adopt(wpa_s, &wpa_s->dpp_auth->sess,
+			       &wpa_s->dpp_handover_sess, src) &&
+	    !dpp_session_adopt(wpa_s, &wpa_s->dpp_auth->sess,
+			       &wpa_s->dpp_chirp_sess, src))
+		dpp_session_begin(wpa_s, &wpa_s->dpp_auth->sess,
+				  dpp_bootstrap_session_method(own_bi),
+				  wpa_s->dpp_auth->configurator ?
+				  DPP_ROLE_CONFIGURATOR : DPP_ROLE_ENROLLEE);
+	dpp_session_note_peer(&wpa_s->dpp_auth->sess, src);
+	dpp_session_note_bootstrap_id_own(&wpa_s->dpp_auth->sess, own_bi->id);
+	if (peer_bi)
+		dpp_session_note_bootstrap_id_peer(&wpa_s->dpp_auth->sess,
+						   peer_bi->id);
+	dpp_session_progress(&wpa_s->dpp_auth->sess, DPP_STAGE_AUTH_REQ);
 
 	if (wpa_s->dpp_listen_freq &&
 	    wpa_s->dpp_listen_freq != wpa_s->dpp_auth->curr_freq) {
@@ -1503,12 +1781,12 @@ static struct wpa_ssid * wpas_dpp_add_network(struct wpa_supplicant *wpa_s,
 		      WPA_DRIVER_CAPA_KEY_MGMT_SAE) &&
 		    !(wpa_s->drv_flags & WPA_DRIVER_FLAGS_SAE) &&
 		    !(wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SAE_OFFLOAD_STA)) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: SAE not supported by the driver");
 			return NULL;
 		}
 #else /* CONFIG_SAE */
-		wpa_printf(MSG_DEBUG, "DPP: SAE not supported in the build");
+		wpa_printf(MSG_INFO, "DPP: SAE not supported in the build");
 		return NULL;
 #endif /* CONFIG_SAE */
 	}
@@ -1734,6 +2012,43 @@ fail:
 }
 
 
+/*
+ * Remove existing profiles with the same SSID so that the newly provisioned
+ * credentials are used instead of stale ones. Profiles added for earlier
+ * Config Objects of this same exchange are kept.
+ */
+static void wpas_dpp_remove_same_ssid(struct wpa_supplicant *wpa_s,
+				      struct dpp_authentication *auth,
+				      struct dpp_config_obj *conf)
+{
+	struct dpp_config_obj *prev;
+	struct wpa_ssid *ssid, *next;
+
+	for (prev = auth->conf_obj; prev < conf; prev++) {
+		if (prev->ssid_len == conf->ssid_len &&
+		    os_memcmp(prev->ssid, conf->ssid, conf->ssid_len) == 0)
+			return;
+	}
+
+	for (ssid = wpa_s->conf->ssid; ssid; ssid = next) {
+		next = ssid->next;
+		if (ssid->ssid_len != conf->ssid_len ||
+		    os_memcmp(ssid->ssid, conf->ssid, conf->ssid_len) != 0)
+			continue;
+		wpa_printf(MSG_DEBUG,
+			   "DPP: Remove network profile %d with the same SSID",
+			   ssid->id);
+#ifdef CONFIG_DPP2
+		if (ssid == wpa_s->dpp_reconfig_ssid) {
+			wpa_s->dpp_reconfig_ssid = NULL;
+			wpa_s->dpp_reconfig_ssid_id = -1;
+		}
+#endif /* CONFIG_DPP2 */
+		wpa_supplicant_remove_network(wpa_s, ssid->id);
+	}
+}
+
+
 static int wpas_dpp_process_config(struct wpa_supplicant *wpa_s,
 				   struct dpp_authentication *auth,
 				   struct dpp_config_obj *conf)
@@ -1742,6 +2057,9 @@ static int wpas_dpp_process_config(struct wpa_supplicant *wpa_s,
 
 	if (wpa_s->conf->dpp_config_processing < 1)
 		return 0;
+
+	if (wpa_s->conf->dpp_config_processing == 2)
+		wpas_dpp_remove_same_ssid(wpa_s, auth, conf);
 
 	ssid = wpas_dpp_add_network(wpa_s, auth, conf);
 	if (!ssid)
@@ -1754,7 +2072,7 @@ static int wpas_dpp_process_config(struct wpa_supplicant *wpa_s,
 #ifndef CONFIG_NO_CONFIG_WRITE
 	if (wpa_s->conf->update_config &&
 	    wpa_config_write(wpa_s->confname, wpa_s->conf))
-		wpa_printf(MSG_DEBUG, "DPP: Failed to update configuration");
+		wpa_printf(MSG_INFO, "DPP: Failed to update configuration");
 #endif /* CONFIG_NO_CONFIG_WRITE */
 
 	return 0;
@@ -1914,14 +2232,8 @@ static int wpas_dpp_handle_config_obj(struct wpa_supplicant *wpa_s,
 			conf->server_name);
 #endif /* CONFIG_DPP2 */
 
-#ifdef CONFIG_DPP3
-	if (!wpa_s->dpp_pb_result_indicated) {
-		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_PB_RESULT "success");
-		MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_PB_RESULT, pb_result,
-				   .result = MORSE_DPP_PB_RESULT_SUCCESS);
-		wpa_s->dpp_pb_result_indicated = true;
-	}
-#endif /* CONFIG_DPP3 */
+	/* Only DPP Configuration Result frame to go. */
+	dpp_session_progress(&auth->sess, DPP_STAGE_CONF_DONE);
 
 	MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_CONF_RECEIVED, conf_received,
 			   .conf_obj = conf);
@@ -1972,6 +2284,8 @@ static void wpas_dpp_build_csr(void *eloop_ctx, void *timeout_ctx)
 	auth->csr = dpp_build_csr(auth, wpa_s->conf->dpp_name ?
 				  wpa_s->conf->dpp_name : "Test");
 	if (!auth->csr) {
+		dpp_session_end(wpa_s, &auth->sess,
+				DPP_RESULT_FRAME_BUILD_FAILED);
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
 		return;
@@ -2014,12 +2328,12 @@ static void wpas_dpp_gas_resp_cb(void *ctx, const u8 *addr, u8 dialog_token,
 
 	if (!auth || (!auth->auth_success && !auth->reconfig_success) ||
 	    !ether_addr_equal(addr, auth->peer_mac_addr)) {
-		wpa_printf(MSG_DEBUG, "DPP: No matching exchange in progress");
+		wpa_printf(MSG_INFO, "DPP: No matching exchange in progress");
 		return;
 	}
 	if (result != GAS_QUERY_SUCCESS ||
 	    !resp || status_code != WLAN_STATUS_SUCCESS) {
-		wpa_printf(MSG_DEBUG, "DPP: GAS query did not succeed (try: %d)",
+		wpa_printf(MSG_INFO, "DPP: GAS query did not succeed (try: %d)",
 			auth->conf_req_tries);
 
 		if (result == GAS_QUERY_DELETED_AT_DEINIT ||
@@ -2034,7 +2348,7 @@ static void wpas_dpp_gas_resp_cb(void *ctx, const u8 *addr, u8 dialog_token,
 
 		auth->conf_req_tries++;
 		wpas_dpp_start_gas_client(wpa_s);
-		wpa_printf(MSG_DEBUG, "DPP: Restarting GAS client to resend GAS request");
+		wpa_printf(MSG_INFO, "DPP: Restarting GAS client to resend GAS request");
 		return;
 	}
 
@@ -2102,6 +2416,8 @@ fail:
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONF_FAILED);
 		MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_CONF_FAILED, conf_failed,
 				   .reason = MORSE_DPP_CONF_FAILURE_RESPONSE_ERROR);
+		dpp_session_end(wpa_s, &auth->sess,
+				DPP_RESULT_CONF_STATUS_ERROR);
 	}
 #ifdef CONFIG_DPP2
 	if (auth->peer_version >= 2 &&
@@ -2110,13 +2426,20 @@ fail:
 
 		wpa_printf(MSG_DEBUG, "DPP: Send DPP Configuration Result");
 		msg = dpp_build_conf_result(auth, status);
-		if (!msg)
+		if (!msg) {
+			dpp_session_end(wpa_s, &auth->sess,
+					DPP_RESULT_CONF_SEND_FAILED);
 			goto fail2;
+		}
 
 		wpa_msg(wpa_s, MSG_INFO,
-			DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u  type=%d",
+			DPP_EVENT_TX "dst=" MACSTR
+			" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
 			MAC2STR(addr), auth->curr_freq, auth->curr_freq_offset,
-			DPP_PA_CONFIGURATION_RESULT);
+			ieee80211_freq_to_display_chan(auth->curr_freq, auth->curr_freq_offset,
+						       wpa_s->conf->country),
+			DPP_PA_CONFIGURATION_RESULT,
+			dpp_pa_frame_type_txt(DPP_PA_CONFIGURATION_RESULT));
 		offchannel_send_action(wpa_s, auth->curr_freq, auth->curr_freq_offset,
 				       addr, wpa_s->own_addr, broadcast,
 				       wpabuf_head(msg),
@@ -2133,6 +2456,8 @@ fail:
 	}
 fail2:
 #endif /* CONFIG_DPP2 */
+	/* No Configuration Result frame is sent, so the exchange ends here. */
+	dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_SUCCESS);
 	dpp_auth_deinit(wpa_s->dpp_auth);
 	wpa_s->dpp_auth = NULL;
 }
@@ -2151,6 +2476,7 @@ static void wpas_dpp_gas_client_timeout(void *eloop_ctx, void *timeout_ctx)
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONF_FAILED);
 	MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_CONF_FAILED, conf_failed,
 			   .reason = MORSE_DPP_CONF_FAILURE_TIMEOUT);
+	dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_CONF_TIMEOUT);
 	dpp_auth_deinit(wpa_s->dpp_auth);
 	wpa_s->dpp_auth = NULL;
 }
@@ -2180,7 +2506,7 @@ static void wpas_dpp_start_gas_client(struct wpa_supplicant *wpa_s)
 					wpa_s->conf->dpp_extra_conf_req_value);
 	os_free(supp_op_classes);
 	if (!buf) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No configuration request data available");
 		return;
 	}
@@ -2209,6 +2535,7 @@ static void wpas_dpp_start_gas_client(struct wpa_supplicant *wpa_s)
 		wpa_printf(MSG_DEBUG,
 			   "DPP: GAS query started with dialog token %u", res);
 		wpa_s->dpp_gas_dialog_token = res;
+		dpp_session_progress(&auth->sess, DPP_STAGE_CONF_REQ);
 		MORSE_DPP_EVT_CALL_NOARGS(MORSE_DPP_EVT_CONF_REQ_TX);
 	}
 }
@@ -2252,14 +2579,14 @@ static void wpas_dpp_rx_auth_resp(struct wpa_supplicant *wpa_s, const u8 *src,
 		   " (freq %u MHz)", MAC2STR(src), freq);
 
 	if (!auth) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No DPP Authentication in progress - drop");
 		return;
 	}
 
 	if (!is_zero_ether_addr(auth->peer_mac_addr) &&
 	    !ether_addr_equal(src, auth->peer_mac_addr)) {
-		wpa_printf(MSG_DEBUG, "DPP: MAC address mismatch (expected "
+		wpa_printf(MSG_INFO, "DPP: MAC address mismatch (expected "
 			   MACSTR ") - drop", MAC2STR(auth->peer_mac_addr));
 		return;
 	}
@@ -2284,13 +2611,18 @@ static void wpas_dpp_rx_auth_resp(struct wpa_supplicant *wpa_s, const u8 *src,
 			wpas_dpp_listen_start(wpa_s, auth->curr_freq, auth->curr_freq_offset);
 			return;
 		}
-		wpa_printf(MSG_DEBUG, "DPP: No confirm generated");
+		wpa_printf(MSG_INFO, "DPP: No confirm generated");
 		return;
 	}
 	os_memcpy(auth->peer_mac_addr, src, ETH_ALEN);
 
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
-		MAC2STR(src), auth->curr_freq, auth->curr_freq_offset, DPP_PA_AUTHENTICATION_CONF);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(src), auth->curr_freq, auth->curr_freq_offset,
+		ieee80211_freq_to_display_chan(auth->curr_freq, auth->curr_freq_offset,
+					       wpa_s->conf->country),
+		DPP_PA_AUTHENTICATION_CONF,
+		dpp_pa_frame_type_txt(DPP_PA_AUTHENTICATION_CONF));
 	offchannel_send_action(wpa_s, auth->curr_freq, auth->curr_freq_offset,
 			       src, wpa_s->own_addr, broadcast,
 			       wpabuf_head(msg), wpabuf_len(msg),
@@ -2310,13 +2642,13 @@ static void wpas_dpp_rx_auth_conf(struct wpa_supplicant *wpa_s, const u8 *src,
 		   MAC2STR(src));
 
 	if (!auth) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No DPP Authentication in progress - drop");
 		return;
 	}
 
 	if (!ether_addr_equal(src, auth->peer_mac_addr)) {
-		wpa_printf(MSG_DEBUG, "DPP: MAC address mismatch (expected "
+		wpa_printf(MSG_INFO, "DPP: MAC address mismatch (expected "
 			   MACSTR ") - drop", MAC2STR(auth->peer_mac_addr));
 		return;
 	}
@@ -2326,9 +2658,11 @@ static void wpas_dpp_rx_auth_conf(struct wpa_supplicant *wpa_s, const u8 *src,
 	eloop_cancel_timeout(wpas_dpp_auth_conf_wait_timeout, wpa_s, NULL);
 
 	if (dpp_auth_conf_rx(auth, hdr, buf, len) < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Authentication failed");
+		wpa_printf(MSG_INFO, "DPP: Authentication failed");
 		if (was_awaiting_auth_conf) {
 			offchannel_send_action_done(wpa_s);
+			dpp_session_end(wpa_s, &auth->sess,
+					DPP_RESULT_AUTH_DECRYPT_FAILED);
 			dpp_auth_deinit(auth);
 			wpa_s->dpp_auth = NULL;
 		}
@@ -2355,6 +2689,7 @@ static void wpas_dpp_config_result_wait_timeout(void *eloop_ctx,
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONF_FAILED);
 	MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_CONF_FAILED, conf_failed,
 			   .reason = MORSE_DPP_CONF_FAILURE_RESULT_TIMEOUT);
+	dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_CONF_RESULT_TIMEOUT);
 	dpp_auth_deinit(auth);
 	wpa_s->dpp_auth = NULL;
 }
@@ -2372,6 +2707,7 @@ static void wpas_dpp_conn_status_result_wait_timeout(void *eloop_ctx,
 	wpa_printf(MSG_DEBUG,
 		   "DPP: Timeout while waiting for Connection Status Result");
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONN_STATUS_RESULT "timeout");
+	dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_NET_INTRO_FAILED);
 	wpas_dpp_listen_stop(wpa_s);
 	dpp_auth_deinit(auth);
 	wpa_s->dpp_auth = NULL;
@@ -2384,6 +2720,26 @@ static bool wpas_dpp_pb_active(struct wpa_supplicant *wpa_s)
 {
 	return (wpa_s->dpp_pb_time.sec || wpa_s->dpp_pb_time.usec) &&
 		wpa_s->dpp_pb_configurator;
+}
+
+
+/* Get current PB session log (only one PB at a time).
+ */
+static struct dpp_session *
+wpas_dpp_pb_sess(struct wpa_supplicant *wpa_s)
+{
+	if (wpa_s->dpp_auth && wpa_s->dpp_auth->sess.active &&
+	    wpa_s->dpp_auth->sess.method == DPP_METHOD_PUSH_BUTTON)
+		return &wpa_s->dpp_auth->sess;
+	if (wpa_s->dpp_pkex && wpa_s->dpp_pkex->sess.active &&
+	    wpa_s->dpp_pkex->sess.method == DPP_METHOD_PUSH_BUTTON)
+		return &wpa_s->dpp_pkex->sess;
+	if (wpa_s->dpp_handover_sess.active &&
+	    wpa_s->dpp_handover_sess.method == DPP_METHOD_PUSH_BUTTON)
+		return &wpa_s->dpp_handover_sess;
+	if (wpa_s->dpp_pb_sess.active)
+		return &wpa_s->dpp_pb_sess;
+	return NULL;
 }
 
 
@@ -2432,18 +2788,18 @@ static void wpas_dpp_rx_conf_result(struct wpa_supplicant *wpa_s, const u8 *src,
 			 * long enough for the Enrollee to have time to send
 			 * the next frame before the TX status gets processed
 			 * locally. */
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: GAS response was sent but TX status not yet received - assume it was ACKed since the Enrollee sent the next frame in the sequence");
 			auth->waiting_conf_result = 1;
 		} else {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: No DPP Configuration waiting for result - drop");
 			return;
 		}
 	}
 
 	if (!ether_addr_equal(src, auth->peer_mac_addr)) {
-		wpa_printf(MSG_DEBUG, "DPP: MAC address mismatch (expected "
+		wpa_printf(MSG_INFO, "DPP: MAC address mismatch (expected "
 			   MACSTR ") - drop", MAC2STR(auth->peer_mac_addr));
 		return;
 	}
@@ -2476,28 +2832,19 @@ static void wpas_dpp_rx_conf_result(struct wpa_supplicant *wpa_s, const u8 *src,
 	}
 	offchannel_send_action_done(wpa_s);
 	wpas_dpp_listen_stop(wpa_s);
-	if (status == DPP_STATUS_OK)
+	if (status == DPP_STATUS_OK) {
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONF_SENT "conf_status=%d",
 			auth->conf_resp_status);
-	else
+		dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_SUCCESS);
+	} else {
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONF_FAILED);
+		dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_CONF_REJECTED);
+	}
 	dpp_auth_deinit(auth);
 	wpa_s->dpp_auth = NULL;
 	eloop_cancel_timeout(wpas_dpp_config_result_wait_timeout, wpa_s, NULL);
 #ifdef CONFIG_DPP3
-	if (!wpa_s->dpp_pb_result_indicated && wpas_dpp_pb_active(wpa_s)) {
-		if (status == DPP_STATUS_OK) {
-			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_PB_RESULT
-				"success");
-			MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_PB_RESULT, pb_result,
-					   .result = MORSE_DPP_PB_RESULT_SUCCESS);
-		} else {
-			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_PB_RESULT
-				"no-configuration-available");
-			MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_PB_RESULT, pb_result,
-					   .result = MORSE_DPP_PB_RESULT_NO_CONFIG);
-		}
-		wpa_s->dpp_pb_result_indicated = true;
+	if (wpas_dpp_pb_active(wpa_s)) {
 		if (status == DPP_STATUS_OK)
 			wpas_dpp_remove_pb_hash(wpa_s);
 		wpas_dpp_push_button_stop(wpa_s);
@@ -2519,7 +2866,7 @@ static void wpas_dpp_rx_conn_status_result(struct wpa_supplicant *wpa_s,
 	wpa_printf(MSG_DEBUG, "DPP: Connection Status Result");
 
 	if (!auth || !auth->waiting_conn_status_result) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No DPP Configuration waiting for connection status result - drop");
 		return;
 	}
@@ -2533,6 +2880,11 @@ static void wpas_dpp_rx_conn_status_result(struct wpa_supplicant *wpa_s,
 	os_free(channel_list);
 	offchannel_send_action_done(wpa_s);
 	wpas_dpp_listen_stop(wpa_s);
+	if (status == DPP_STATUS_OK)
+		dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_SUCCESS);
+	else
+		dpp_session_end(wpa_s, &auth->sess,
+				DPP_RESULT_COULD_NOT_CONNECT);
 	dpp_auth_deinit(auth);
 	wpa_s->dpp_auth = NULL;
 	eloop_cancel_timeout(wpas_dpp_conn_status_result_wait_timeout,
@@ -2553,8 +2905,13 @@ static int wpas_dpp_process_conf_obj(void *ctx,
 		if (res)
 			break;
 	}
-	if (!res)
+	if (!res) {
 		wpas_dpp_post_process_config(wpa_s, auth);
+		/* Over TCP there is no transmit status for the Configuration
+		 * Result frame, so this is the last point at which the
+		 * outcome can be reported. */
+		dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_SUCCESS);
+	}
 
 	return res;
 }
@@ -2617,7 +2974,7 @@ wpas_dpp_rx_presence_announcement(struct wpa_supplicant *wpa_s, const u8 *src,
 		return;
 
 	if (wpa_s->dpp_auth) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Ignore Presence Announcement during ongoing Authentication");
 		return;
 	}
@@ -2638,7 +2995,7 @@ wpas_dpp_rx_presence_announcement(struct wpa_supplicant *wpa_s, const u8 *src,
 	dpp_notify_chirp_received(wpa_s, peer_bi ? (int) peer_bi->id : -1, src,
 				  freq, r_bootstrap);
 	if (!peer_bi) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No matching bootstrapping information found");
 		return;
 	}
@@ -2662,6 +3019,11 @@ wpas_dpp_rx_presence_announcement(struct wpa_supplicant *wpa_s, const u8 *src,
 	 * MAC address information from the bootstrapping information. */
 	os_memcpy(auth->peer_mac_addr, src, ETH_ALEN);
 
+	dpp_session_begin(wpa_s, &auth->sess, DPP_METHOD_CHIRP,
+			  DPP_ROLE_CONFIGURATOR);
+	dpp_session_note_peer(&auth->sess, src);
+	dpp_session_note_bootstrap_id_peer(&auth->sess, peer_bi->id);
+
 	wait_time = wpa_s->max_remain_on_chan;
 	max_wait_time = wpa_s->dpp_resp_wait_time ?
 		wpa_s->dpp_resp_wait_time : 2000;
@@ -2671,6 +3033,8 @@ wpas_dpp_rx_presence_announcement(struct wpa_supplicant *wpa_s, const u8 *src,
 
 	wpa_s->dpp_auth = auth;
 	if (wpas_dpp_auth_init_next(wpa_s) < 0) {
+		dpp_session_end(wpa_s, &auth->sess,
+				DPP_RESULT_AUTH_INIT_FAILED);
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
 	}
@@ -2689,6 +3053,7 @@ static void wpas_dpp_reconfig_reply_wait_timeout(void *eloop_ctx,
 	wpa_printf(MSG_DEBUG, "DPP: Reconfig Reply wait timeout");
 	offchannel_send_action_done(wpa_s);
 	wpas_dpp_listen_stop(wpa_s);
+	dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_AUTH_NO_RESPONSE);
 	dpp_auth_deinit(auth);
 	wpa_s->dpp_auth = NULL;
 }
@@ -2710,7 +3075,7 @@ wpas_dpp_rx_reconfig_announcement(struct wpa_supplicant *wpa_s, const u8 *src,
 		return;
 
 	if (wpa_s->dpp_auth) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Ignore Reconfig Announcement during ongoing Authentication");
 		return;
 	}
@@ -2729,7 +3094,7 @@ wpas_dpp_rx_reconfig_announcement(struct wpa_supplicant *wpa_s, const u8 *src,
 		    csign_hash, csign_hash_len);
 	conf = dpp_configurator_find_kid(wpa_s->dpp, csign_hash);
 	if (!conf) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No matching Configurator information found");
 		return;
 	}
@@ -2758,6 +3123,10 @@ wpas_dpp_rx_reconfig_announcement(struct wpa_supplicant *wpa_s, const u8 *src,
 	}
 
 	os_memcpy(auth->peer_mac_addr, src, ETH_ALEN);
+	dpp_session_begin(wpa_s, &auth->sess, DPP_METHOD_RECONFIG,
+			  DPP_ROLE_CONFIGURATOR);
+	dpp_session_note_peer(&auth->sess, src);
+	dpp_session_progress(&auth->sess, DPP_STAGE_AUTH_REQ);
 	wpa_s->dpp_auth = auth;
 
 	wpa_s->dpp_in_response_listen = 0;
@@ -2775,12 +3144,17 @@ wpas_dpp_rx_reconfig_announcement(struct wpa_supplicant *wpa_s, const u8 *src,
 
 	wpas_dpp_stop_listen_for_tx(wpa_s, freq, freq_offset, wait_time);
 
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
-		MAC2STR(src), freq, freq_offset, DPP_PA_RECONFIG_AUTH_REQ);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(src), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		DPP_PA_RECONFIG_AUTH_REQ,
+		dpp_pa_frame_type_txt(DPP_PA_RECONFIG_AUTH_REQ));
 	if (offchannel_send_action(wpa_s, freq, freq_offset, src, wpa_s->own_addr, broadcast,
 				   wpabuf_head(auth->reconfig_req_msg),
 				   wpabuf_len(auth->reconfig_req_msg),
 				   wait_time, wpas_dpp_tx_status, 0) < 0) {
+		dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_FRAME_TX_FAILED);
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
 	}
@@ -2801,12 +3175,12 @@ wpas_dpp_rx_reconfig_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 	if (!wpa_s->dpp)
 		return;
 	if (wpa_s->dpp_auth) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Not ready for reconfiguration - pending authentication exchange in progress");
 		return;
 	}
 	if (!wpa_s->dpp_reconfig_ssid) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Not ready for reconfiguration - not requested");
 		return;
 	}
@@ -2817,7 +3191,7 @@ wpas_dpp_rx_reconfig_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 	}
 	if (!ssid || !ssid->dpp_connector || !ssid->dpp_netaccesskey ||
 	    !ssid->dpp_csign) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Not ready for reconfiguration - no matching network profile with Connector found");
 		return;
 	}
@@ -2830,16 +3204,26 @@ wpas_dpp_rx_reconfig_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 	if (!auth)
 		return;
 	os_memcpy(auth->peer_mac_addr, src, ETH_ALEN);
+	if (!dpp_session_adopt(wpa_s, &auth->sess, &wpa_s->dpp_chirp_sess, src))
+		dpp_session_begin(wpa_s, &auth->sess, DPP_METHOD_RECONFIG,
+				  DPP_ROLE_ENROLLEE);
+	dpp_session_note_peer(&auth->sess, src);
+	dpp_session_progress(&auth->sess, DPP_STAGE_AUTH_REQ);
 	wpa_s->dpp_auth = auth;
 
 	wpas_dpp_chirp_stop(wpa_s);
 
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
-		MAC2STR(src), freq, freq_offset, DPP_PA_RECONFIG_AUTH_RESP);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(src), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		DPP_PA_RECONFIG_AUTH_RESP,
+		dpp_pa_frame_type_txt(DPP_PA_RECONFIG_AUTH_RESP));
 	if (offchannel_send_action(wpa_s, freq, freq_offset, src, wpa_s->own_addr, broadcast,
 				   wpabuf_head(auth->reconfig_resp_msg),
 				   wpabuf_len(auth->reconfig_resp_msg),
 				   500, wpas_dpp_tx_status, 0) < 0) {
+		dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_FRAME_TX_FAILED);
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
 	}
@@ -2858,13 +3242,13 @@ wpas_dpp_rx_reconfig_auth_resp(struct wpa_supplicant *wpa_s, const u8 *src,
 		   MACSTR, MAC2STR(src));
 
 	if (!auth || !auth->reconfig || !auth->configurator) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No DPP Reconfig Authentication in progress - drop");
 		return;
 	}
 
 	if (!ether_addr_equal(src, auth->peer_mac_addr)) {
-		wpa_printf(MSG_DEBUG, "DPP: MAC address mismatch (expected "
+		wpa_printf(MSG_INFO, "DPP: MAC address mismatch (expected "
 			   MACSTR ") - drop", MAC2STR(auth->peer_mac_addr));
 		return;
 	}
@@ -2875,12 +3259,17 @@ wpas_dpp_rx_reconfig_auth_resp(struct wpa_supplicant *wpa_s, const u8 *src,
 
 	eloop_cancel_timeout(wpas_dpp_reconfig_reply_wait_timeout, wpa_s, NULL);
 
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
-		MAC2STR(src), freq, freq_offset, DPP_PA_RECONFIG_AUTH_CONF);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(src), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		DPP_PA_RECONFIG_AUTH_CONF,
+		dpp_pa_frame_type_txt(DPP_PA_RECONFIG_AUTH_CONF));
 	if (offchannel_send_action(wpa_s, freq, freq_offset, src, wpa_s->own_addr, broadcast,
 				   wpabuf_head(conf), wpabuf_len(conf),
 				   500, wpas_dpp_tx_status, 0) < 0) {
 		wpabuf_free(conf);
+		dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_FRAME_TX_FAILED);
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
 		return;
@@ -2902,13 +3291,13 @@ wpas_dpp_rx_reconfig_auth_conf(struct wpa_supplicant *wpa_s, const u8 *src,
 		   MACSTR, MAC2STR(src));
 
 	if (!auth || !auth->reconfig || auth->configurator) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No DPP Reconfig Authentication in progress - drop");
 		return;
 	}
 
 	if (!ether_addr_equal(src, auth->peer_mac_addr)) {
-		wpa_printf(MSG_DEBUG, "DPP: MAC address mismatch (expected "
+		wpa_printf(MSG_INFO, "DPP: MAC address mismatch (expected "
 			   MACSTR ") - drop", MAC2STR(auth->peer_mac_addr));
 		return;
 	}
@@ -2947,7 +3336,7 @@ static void wpas_dpp_rx_peer_disc_resp(struct wpa_supplicant *wpa_s,
 		   MAC2STR(src));
 	if (is_zero_ether_addr(wpa_s->dpp_intro_bssid) ||
 	    !ether_addr_equal(src, wpa_s->dpp_intro_bssid)) {
-		wpa_printf(MSG_DEBUG, "DPP: Not waiting for response from "
+		wpa_printf(MSG_INFO, "DPP: Not waiting for response from "
 			   MACSTR " - drop", MAC2STR(src));
 		return;
 	}
@@ -2959,7 +3348,7 @@ static void wpas_dpp_rx_peer_disc_resp(struct wpa_supplicant *wpa_s,
 	}
 	if (!ssid || !ssid->dpp_connector || !ssid->dpp_netaccesskey ||
 	    !ssid->dpp_csign) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Profile not found for network introduction");
 		return;
 	}
@@ -2969,14 +3358,14 @@ static void wpas_dpp_rx_peer_disc_resp(struct wpa_supplicant *wpa_s,
 	trans_id = dpp_get_attr(buf, len, DPP_ATTR_TRANSACTION_ID,
 			       &trans_id_len);
 	if (!trans_id || trans_id_len != 1) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Peer did not include Transaction ID");
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR
 			" fail=missing_transaction_id", MAC2STR(src));
 		goto fail;
 	}
 	if (trans_id[0] != TRANSACTION_ID) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Ignore frame with unexpected Transaction ID %u",
 			   trans_id[0]);
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR
@@ -2986,13 +3375,13 @@ static void wpas_dpp_rx_peer_disc_resp(struct wpa_supplicant *wpa_s,
 
 	status = dpp_get_attr(buf, len, DPP_ATTR_STATUS, &status_len);
 	if (!status || status_len != 1) {
-		wpa_printf(MSG_DEBUG, "DPP: Peer did not include Status");
+		wpa_printf(MSG_INFO, "DPP: Peer did not include Status");
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR
 			" fail=missing_status", MAC2STR(src));
 		goto fail;
 	}
 	if (status[0] != DPP_STATUS_OK) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Peer rejected network introduction: Status %u",
 			   status[0]);
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR
@@ -3005,7 +3394,7 @@ static void wpas_dpp_rx_peer_disc_resp(struct wpa_supplicant *wpa_s,
 
 	connector = dpp_get_attr(buf, len, DPP_ATTR_CONNECTOR, &connector_len);
 	if (!connector) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Peer did not include its Connector");
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR
 			" fail=missing_connector", MAC2STR(src));
@@ -3106,7 +3495,7 @@ static int wpas_dpp_allow_ir(struct wpa_supplicant *wpa_s, unsigned int freq)
 		}
 	}
 
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_INFO,
 		   "DPP: Frequency %u MHz not supported or does not allow PKEX initiation in the current channel list",
 		   freq);
 
@@ -3277,6 +3666,9 @@ static int wpas_dpp_pkex_init(struct wpa_supplicant *wpa_s,
 	bool v2 = ver != PKEX_VER_ONLY_1;
 
 	wpa_printf(MSG_DEBUG, "DPP: Initiating PKEXv%d", v2 ? 2 : 1);
+	if (wpa_s->dpp_pkex)
+		dpp_session_end(wpa_s, &wpa_s->dpp_pkex->sess,
+				DPP_RESULT_REPLACED_BY_PKEX);
 	dpp_pkex_free(wpa_s->dpp_pkex);
 	wpa_s->dpp_pkex = NULL;
 	pkex = dpp_pkex_init(wpa_s, wpa_s->dpp_pkex_bi, wpa_s->own_addr,
@@ -3286,6 +3678,14 @@ static int wpas_dpp_pkex_init(struct wpa_supplicant *wpa_s,
 	if (!pkex)
 		return -1;
 	pkex->forced_ver = ver != PKEX_VER_AUTO;
+	/* Always a new session: the push button flow initiates its PKEX in
+	 * wpas_dpp_rx_pb_presence_announcement(), never here. */
+	dpp_session_begin(wpa_s, &pkex->sess, DPP_METHOD_PKEX,
+			  DPP_ROLE_ENROLLEE);
+	dpp_session_progress(&pkex->sess, DPP_STAGE_PKEX_EXCHANGE);
+	if (wpa_s->dpp_pkex_bi)
+		dpp_session_note_bootstrap_id_own(&pkex->sess,
+						  wpa_s->dpp_pkex_bi->id);
 
 	if (ipaddr) {
 #if defined(CONFIG_DPP2) && !defined(MM_IOT_DPP_DISABLE_TCP)
@@ -3305,15 +3705,19 @@ static int wpas_dpp_pkex_init(struct wpa_supplicant *wpa_s,
 	pkex->freq_offset = 0;
 	if (!wpas_dpp_allow_ir(wpa_s, pkex->freq)) {
 		if (wpas_dpp_pkex_next_channel(wpa_s, pkex) < 0) {
-			wpa_printf(MSG_DEBUG, "DPP: Could not initiate (no channels to try)");
+			wpa_printf(MSG_INFO, "DPP: Could not initiate (no channels to try)");
 			return -1;
 		}
 	}
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
-		" freq=%u freq_offset=%u type=%d",
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
 		MAC2STR(broadcast), pkex->freq, pkex->freq_offset,
+		ieee80211_freq_to_display_chan(pkex->freq, pkex->freq_offset,
+					       wpa_s->conf->country),
 		v2 ? DPP_PA_PKEX_EXCHANGE_REQ :
-		DPP_PA_PKEX_V1_EXCHANGE_REQ);
+		DPP_PA_PKEX_V1_EXCHANGE_REQ,
+		dpp_pa_frame_type_txt(v2 ? DPP_PA_PKEX_EXCHANGE_REQ :
+				      DPP_PA_PKEX_V1_EXCHANGE_REQ));
 	offchannel_send_action(wpa_s, pkex->freq, pkex->freq_offset, broadcast,
 			       wpa_s->own_addr, broadcast,
 			       wpabuf_head(msg), wpabuf_len(msg),
@@ -3338,7 +3742,7 @@ static void wpas_dpp_pkex_retry_timeout(void *eloop_ctx, void *timeout_ctx)
 		if (wpas_dpp_pkex_next_channel(wpa_s, pkex) < 0) {
 #ifdef CONFIG_DPP3
 			if (pkex->v2 && !pkex->forced_ver) {
-				wpa_printf(MSG_DEBUG,
+				wpa_printf(MSG_INFO,
 					   "DPP: Fall back to PKEXv1");
 				wpas_dpp_pkex_init(wpa_s, PKEX_VER_ONLY_1,
 						   NULL, 0);
@@ -3347,6 +3751,8 @@ static void wpas_dpp_pkex_retry_timeout(void *eloop_ctx, void *timeout_ctx)
 #endif /* CONFIG_DPP3 */
 			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_FAIL
 				"No response from PKEX peer");
+			dpp_session_end(wpa_s, &pkex->sess,
+					DPP_RESULT_PKEX_NO_RESPONSE);
 			dpp_pkex_free(pkex);
 			wpa_s->dpp_pkex = NULL;
 			return;
@@ -3355,12 +3761,17 @@ static void wpas_dpp_pkex_retry_timeout(void *eloop_ctx, void *timeout_ctx)
 	}
 
 	pkex->exch_req_tries++;
-	wpa_printf(MSG_DEBUG, "DPP: Retransmit PKEX Exchange Request (try %u)",
+	wpa_printf(MSG_INFO, "DPP: Retransmit PKEX Exchange Request (try %u)",
 		   pkex->exch_req_tries);
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
 		MAC2STR(broadcast), pkex->freq, pkex->freq_offset,
+		ieee80211_freq_to_display_chan(pkex->freq, pkex->freq_offset,
+					       wpa_s->conf->country),
 		pkex->v2 ? DPP_PA_PKEX_EXCHANGE_REQ :
-		DPP_PA_PKEX_V1_EXCHANGE_REQ);
+		DPP_PA_PKEX_V1_EXCHANGE_REQ,
+		dpp_pa_frame_type_txt(pkex->v2 ? DPP_PA_PKEX_EXCHANGE_REQ :
+				      DPP_PA_PKEX_V1_EXCHANGE_REQ));
 	offchannel_send_action(wpa_s, pkex->freq, pkex->freq_offset, broadcast,
 			       wpa_s->own_addr, broadcast,
 			       wpabuf_head(pkex->exchange_req),
@@ -3376,6 +3787,10 @@ wpas_dpp_pkex_finish(struct wpa_supplicant *wpa_s, const u8 *peer,
 	struct dpp_bootstrap_info *bi;
 
 	wpas_dpp_pkex_clear_code(wpa_s);
+	dpp_session_progress(&wpa_s->dpp_pkex->sess, DPP_STAGE_PKEX_DONE);
+	dpp_session_adopt(wpa_s, &wpa_s->dpp_handover_sess,
+			  &wpa_s->dpp_pkex->sess, peer);
+	dpp_session_note_peer(&wpa_s->dpp_handover_sess, peer);
 	bi = dpp_pkex_finish(wpa_s->dpp, wpa_s->dpp_pkex, peer, freq, freq_offset);
 	if (!bi)
 		return NULL;
@@ -3418,6 +3833,8 @@ wpas_dpp_tx_pkex_status(struct wpa_supplicant *wpa_s,
 {
 	const char *res_txt;
 	struct dpp_pkex *pkex = wpa_s->dpp_pkex;
+	struct dpp_session *sess;
+	u8 pa_type = data_len > 7 ? data[7] : 0xff;
 
 	res_txt = result == OFFCHANNEL_SEND_ACTION_SUCCESS ? "SUCCESS" :
 		(result == OFFCHANNEL_SEND_ACTION_NO_ACK ? "no-ACK" :
@@ -3426,8 +3843,15 @@ wpas_dpp_tx_pkex_status(struct wpa_supplicant *wpa_s,
 		   " dst=" MACSTR " result=%s (PKEX)",
 		   freq, freq_offset, MAC2STR(dst), res_txt);
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX_STATUS "dst=" MACSTR
-		" freq=%u freq_offset=%u result=%s",
-		MAC2STR(dst), freq, freq_offset, res_txt);
+		" freq=%u freq_offset=%u chan=%d result=%s",
+		MAC2STR(dst), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		res_txt);
+
+	sess = wpas_dpp_frame_sess(wpa_s, dst, pa_type);
+	dpp_session_note_tx(sess, dst, wpas_dpp_sess_freq_khz(freq, freq_offset),
+			     wpas_dpp_tx_status_to_session(result),
+			     wpa_s->conf->country);
 
 	if (!pkex) {
 		wpa_printf(MSG_DEBUG,
@@ -3440,6 +3864,8 @@ wpas_dpp_tx_pkex_status(struct wpa_supplicant *wpa_s,
 			   "DPP: Terminate PKEX exchange due to an earlier error");
 		if (pkex->t > pkex->own_bi->pkex_t)
 			pkex->own_bi->pkex_t = pkex->t;
+		dpp_session_end(wpa_s, &pkex->sess,
+				DPP_RESULT_PKEX_CODE_MISMATCH);
 		dpp_pkex_free(pkex);
 		wpa_s->dpp_pkex = NULL;
 		return;
@@ -3456,7 +3882,7 @@ wpas_dpp_tx_pkex_status(struct wpa_supplicant *wpa_s,
 	}
 
 	if (result == OFFCHANNEL_SEND_ACTION_SUCCESS && wpa_s->dpp_pkex_wait_auth_req)
-		wpas_dpp_pkex_finish(wpa_s, src, freq, freq_offset);
+		wpas_dpp_pkex_finish(wpa_s, dst, freq, freq_offset);
 }
 
 
@@ -3475,12 +3901,12 @@ wpas_dpp_rx_pkex_exchange_req(struct wpa_supplicant *wpa_s, const u8 *src,
 		   MAC2STR(src));
 
 	if (wpa_s->dpp_pkex_ver == PKEX_VER_ONLY_1 && v2) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Ignore PKEXv2 Exchange Request when configured to be PKEX v1 only");
 		return;
 	}
 	if (wpa_s->dpp_pkex_ver == PKEX_VER_ONLY_2 && !v2) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Ignore PKEXv1 Exchange Request when configured to be PKEX v2 only");
 		return;
 	}
@@ -3489,7 +3915,7 @@ wpas_dpp_rx_pkex_exchange_req(struct wpa_supplicant *wpa_s, const u8 *src,
 	 * values here */
 
 	if (!wpa_s->dpp_pkex_code || !wpa_s->dpp_pkex_bi) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No PKEX code configured - ignore request");
 		return;
 	}
@@ -3504,7 +3930,7 @@ wpas_dpp_rx_pkex_exchange_req(struct wpa_supplicant *wpa_s, const u8 *src,
 
 	if (wpa_s->dpp_pkex && memcmp(src, wpa_s->dpp_pkex->peer_mac, ETH_ALEN)) {
 		/* TODO: Support parallel operations */
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Already in PKEX session - ignore new request");
 		return;
 	}
@@ -3528,10 +3954,21 @@ wpas_dpp_rx_pkex_exchange_req(struct wpa_supplicant *wpa_s, const u8 *src,
 					buf, len, v2);
 
 		if (!wpa_s->dpp_pkex) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Failed to process the request - ignore it");
 			return;
 		}
+		if (!wpas_dpp_pkex_is_pb(wpa_s) ||
+		    !dpp_session_adopt(wpa_s, &wpa_s->dpp_pkex->sess,
+				       &wpa_s->dpp_pb_sess, src))
+			dpp_session_begin(wpa_s, &wpa_s->dpp_pkex->sess,
+					  DPP_METHOD_PKEX, DPP_ROLE_ENROLLEE);
+		dpp_session_note_peer(&wpa_s->dpp_pkex->sess, src);
+		dpp_session_progress(&wpa_s->dpp_pkex->sess,
+				     DPP_STAGE_PKEX_EXCHANGE);
+		if (wpa_s->dpp_pkex_bi)
+			dpp_session_note_bootstrap_id_own(&wpa_s->dpp_pkex->sess,
+							  wpa_s->dpp_pkex_bi->id);
 	} else {
 		wpa_printf(MSG_DEBUG,
 			   "DPP: Using previously generated PKEX Exchange Response");
@@ -3552,9 +3989,11 @@ wpas_dpp_rx_pkex_exchange_req(struct wpa_supplicant *wpa_s, const u8 *src,
 	if (wait_time > 2000)
 		wait_time = 2000;
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
-		" freq=%u freq_offset=%u type=%d",
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
 		MAC2STR(src), freq, freq_offset,
-		DPP_PA_PKEX_EXCHANGE_RESP);
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		DPP_PA_PKEX_EXCHANGE_RESP,
+		dpp_pa_frame_type_txt(DPP_PA_PKEX_EXCHANGE_RESP));
 	offchannel_send_action(wpa_s, freq, freq_offset,
 			       src, wpa_s->own_addr, broadcast,
 			       wpabuf_head(msg), wpabuf_len(msg),
@@ -3578,7 +4017,7 @@ wpas_dpp_rx_pkex_exchange_resp(struct wpa_supplicant *wpa_s, const u8 *src,
 
 	if (!wpa_s->dpp_pkex || !wpa_s->dpp_pkex->initiator ||
 	    wpa_s->dpp_pkex->exchange_done) {
-		wpa_printf(MSG_DEBUG, "DPP: No matching PKEX session");
+		wpa_printf(MSG_INFO, "DPP: No matching PKEX session");
 		return;
 	}
 
@@ -3587,7 +4026,7 @@ wpas_dpp_rx_pkex_exchange_resp(struct wpa_supplicant *wpa_s, const u8 *src,
 
 	msg = dpp_pkex_rx_exchange_resp(wpa_s->dpp_pkex, src, buf, len);
 	if (!msg) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to process the response");
+		wpa_printf(MSG_INFO, "DPP: Failed to process the response");
 		return;
 	}
 
@@ -3597,8 +4036,12 @@ wpas_dpp_rx_pkex_exchange_resp(struct wpa_supplicant *wpa_s, const u8 *src,
 	wait_time = wpa_s->max_remain_on_chan;
 	if (wait_time > 2000)
 		wait_time = 2000;
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
-		MAC2STR(src), freq, freq_offset, DPP_PA_PKEX_COMMIT_REVEAL_REQ);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(src), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		DPP_PA_PKEX_COMMIT_REVEAL_REQ,
+		dpp_pa_frame_type_txt(DPP_PA_PKEX_COMMIT_REVEAL_REQ));
 	offchannel_send_action(wpa_s, freq, freq_offset, src, wpa_s->own_addr,
 			       broadcast,
 			       wpabuf_head(msg), wpabuf_len(msg),
@@ -3621,17 +4064,19 @@ wpas_dpp_rx_pkex_commit_reveal_req(struct wpa_supplicant *wpa_s, const u8 *src,
 		   MAC2STR(src));
 
 	if (!pkex || pkex->initiator || !pkex->exchange_done) {
-		wpa_printf(MSG_DEBUG, "DPP: No matching PKEX session");
+		wpa_printf(MSG_INFO, "DPP: No matching PKEX session");
 		return;
 	}
 
 	msg = dpp_pkex_rx_commit_reveal_req(pkex, hdr, buf, len);
 	if (!msg) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to process the request");
+		wpa_printf(MSG_INFO, "DPP: Failed to process the request");
 		if (pkex->failed) {
 			wpa_printf(MSG_DEBUG, "DPP: Terminate PKEX exchange");
 			if (pkex->t > pkex->own_bi->pkex_t)
 				pkex->own_bi->pkex_t = pkex->t;
+			dpp_session_end(wpa_s, &pkex->sess,
+					DPP_RESULT_PKEX_CODE_MISMATCH);
 			dpp_pkex_free(wpa_s->dpp_pkex);
 			wpa_s->dpp_pkex = NULL;
 		}
@@ -3644,8 +4089,12 @@ wpas_dpp_rx_pkex_commit_reveal_req(struct wpa_supplicant *wpa_s, const u8 *src,
 	wait_time = wpa_s->max_remain_on_chan;
 	if (wait_time > 2000)
 		wait_time = 2000;
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
-		MAC2STR(src), freq, freq_offset, DPP_PA_PKEX_COMMIT_REVEAL_RESP);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(src), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		DPP_PA_PKEX_COMMIT_REVEAL_RESP,
+		dpp_pa_frame_type_txt(DPP_PA_PKEX_COMMIT_REVEAL_RESP));
 	offchannel_send_action(wpa_s, freq, freq_offset, src, wpa_s->own_addr,
 			       broadcast,
 			       wpabuf_head(msg), wpabuf_len(msg),
@@ -3670,13 +4119,13 @@ wpas_dpp_rx_pkex_commit_reveal_resp(struct wpa_supplicant *wpa_s, const u8 *src,
 		   MAC2STR(src));
 
 	if (!pkex || !pkex->initiator || !pkex->exchange_done) {
-		wpa_printf(MSG_DEBUG, "DPP: No matching PKEX session");
+		wpa_printf(MSG_INFO, "DPP: No matching PKEX session");
 		return;
 	}
 
 	res = dpp_pkex_rx_commit_reveal_resp(pkex, hdr, buf, len);
 	if (res < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to process the response");
+		wpa_printf(MSG_INFO, "DPP: Failed to process the response");
 		return;
 	}
 
@@ -3716,6 +4165,8 @@ wpas_dpp_rx_pkex_commit_reveal_resp(struct wpa_supplicant *wpa_s, const u8 *src,
 		wpa_printf(MSG_DEBUG,
 			   "DPP: Authentication initialization failed");
 		offchannel_send_action_done(wpa_s);
+		dpp_session_end(wpa_s, &wpa_s->dpp_handover_sess,
+				DPP_RESULT_AUTH_INIT_FAILED);
 		return;
 	}
 }
@@ -3768,14 +4219,23 @@ static void wpas_dpp_pb_pkex_init(struct wpa_supplicant *wpa_s,
 		wpas_dpp_push_button_stop(wpa_s);
 		return;
 	}
+	if (!dpp_session_adopt(wpa_s, &pkex->sess, &wpa_s->dpp_pb_sess, src))
+		dpp_session_begin(wpa_s, &pkex->sess, DPP_METHOD_PUSH_BUTTON,
+				  DPP_ROLE_CONFIGURATOR);
+	dpp_session_note_peer(&pkex->sess, src);
+	dpp_session_note_bootstrap_id_own(&pkex->sess, wpa_s->dpp_pkex_bi->id);
+	dpp_session_progress(&pkex->sess, DPP_STAGE_PKEX_EXCHANGE);
 	pkex->freq = freq;
 	pkex->freq_offset = freq_offset;
 
 	wpa_s->dpp_pkex = pkex;
 	msg = wpa_s->dpp_pkex->exchange_req;
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
-		" freq=%u freq_offset=%u type=%d", MAC2STR(src), freq, freq_offset,
-		DPP_PA_PKEX_EXCHANGE_REQ);
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(src), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		DPP_PA_PKEX_EXCHANGE_REQ,
+		dpp_pa_frame_type_txt(DPP_PA_PKEX_EXCHANGE_REQ));
 	wait_time = wpa_s->max_remain_on_chan;
 	if (wait_time > 2000)
 		wait_time = 2000;
@@ -3819,7 +4279,7 @@ wpas_dpp_rx_pb_presence_announcement(struct wpa_supplicant *wpa_s,
 	r_hash = dpp_get_attr(buf, len, DPP_ATTR_R_BOOTSTRAP_KEY_HASH,
 			      &r_hash_len);
 	if (!r_hash || r_hash_len != SHA256_MAC_LEN) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Missing or invalid required Responder Bootstrapping Key Hash attribute");
 		return;
 	}
@@ -3855,15 +4315,9 @@ wpas_dpp_rx_pb_presence_announcement(struct wpa_supplicant *wpa_s,
 			wpa_hexdump(MSG_DEBUG,
 				    "DPP: Push button session overlap with hash",
 				    tmp->hash, SHA256_MAC_LEN);
-			if (!wpa_s->dpp_pb_result_indicated &&
-			    wpas_dpp_pb_active(wpa_s)) {
-				wpa_msg(wpa_s, MSG_INFO,
-					DPP_EVENT_PB_RESULT "session-overlap");
-				MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_PB_RESULT, pb_result,
-						   .result = MORSE_DPP_PB_RESULT_SESSION_OVERLAP,
-	);
-				wpa_s->dpp_pb_result_indicated = true;
-			}
+			if (wpas_dpp_pb_active(wpa_s))
+				dpp_session_end(wpa_s, wpas_dpp_pb_sess(wpa_s),
+						DPP_RESULT_PB_SESSION_OVERLAP);
 			wpas_dpp_push_button_stop(wpa_s);
 			return;
 		}
@@ -3910,6 +4364,8 @@ wpas_dpp_rx_pb_presence_announcement(struct wpa_supplicant *wpa_s,
 			return;
 		}
 	}
+	dpp_session_note_bootstrap_id_own(&wpa_s->dpp_pb_sess,
+					  wpa_s->dpp_pb_bi->id);
 
 	/* Skip the response if one was sent within last 50 ms since the
 	 * Enrollee is going to send out at least three announcement messages.
@@ -3934,8 +4390,12 @@ wpas_dpp_rx_pb_presence_announcement(struct wpa_supplicant *wpa_s,
 		   MACSTR, MAC2STR(src));
 	wpa_s->dpp_pb_last_resp = now;
 
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
-		MAC2STR(src), freq, freq_offset, DPP_PA_PB_PRESENCE_ANNOUNCEMENT_RESP);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(src), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		DPP_PA_PB_PRESENCE_ANNOUNCEMENT_RESP,
+		dpp_pa_frame_type_txt(DPP_PA_PB_PRESENCE_ANNOUNCEMENT_RESP));
 	offchannel_send_action(wpa_s, freq, freq_offset, src, wpa_s->own_addr, broadcast,
 			       wpabuf_head(msg), wpabuf_len(msg),
 			       0, NULL, 0);
@@ -3978,7 +4438,7 @@ wpas_dpp_rx_pb_presence_announcement_resp(struct wpa_supplicant *wpa_s,
 	if (!i_hash || i_hash_len != SHA256_MAC_LEN ||
 	    !r_hash || r_hash_len != SHA256_MAC_LEN ||
 	    !c_nonce || c_nonce_len > DPP_MAX_NONCE_LEN) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Missing or invalid required attribute");
 		return;
 	}
@@ -4013,13 +4473,8 @@ skip_hash_check:
 	}
 
 	if (overlap) {
-		if (!wpa_s->dpp_pb_result_indicated) {
-			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_PB_RESULT
-				"session-overlap");
-			MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_PB_RESULT, pb_result,
-					   .result = MORSE_DPP_PB_RESULT_SESSION_OVERLAP);
-			wpa_s->dpp_pb_result_indicated = true;
-		}
+		dpp_session_end(wpa_s, wpas_dpp_pb_sess(wpa_s),
+				DPP_RESULT_PB_SESSION_OVERLAP);
 		wpas_dpp_push_button_stop(wpa_s);
 		return;
 	}
@@ -4030,6 +4485,9 @@ skip_hash_check:
 			MAC2STR(src));
 		MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_PB_DISCOVERY, pb_discovery,
 				   .peer_mac = src);
+		dpp_session_progress(&wpa_s->dpp_pb_sess,
+				     DPP_STAGE_PB_PEER_FOUND);
+		dpp_session_note_peer(&wpa_s->dpp_pb_sess, src);
 		wpa_s->dpp_pb_resp_freq = freq;
 		wpa_s->dpp_pb_resp_freq_offset = freq_offset;
 		os_memcpy(wpa_s->dpp_pb_init_hash, i_hash, SHA256_MAC_LEN);
@@ -4056,7 +4514,9 @@ wpas_dpp_tx_priv_intro_status(struct wpa_supplicant *wpa_s,
 		   " result=%s (DPP Private Peer Introduction Update)",
 		   freq, MAC2STR(dst), res_txt);
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX_STATUS "dst=" MACSTR
-		" freq=%u result=%s", MAC2STR(dst), freq, res_txt);
+		" freq=%u chan=%d result=%s", MAC2STR(dst), freq,
+		ieee80211_freq_to_display_chan(freq, 0, wpa_s->conf->country),
+		res_txt);
 
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR " version=%u",
 		MAC2STR(src), wpa_s->dpp_intro_peer_version);
@@ -4096,7 +4556,7 @@ wpas_dpp_send_private_peer_intro_update(struct wpa_supplicant *wpa_s,
 	/* Protocol Version */
 	conn_ver = dpp_get_connector_version(ssid->dpp_connector);
 	if (conn_ver > 0 && ver != conn_ver) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Use Connector version %d instead of current protocol version %d",
 			   conn_ver, ver);
 		ver = conn_ver;
@@ -4157,8 +4617,12 @@ wpas_dpp_send_private_peer_intro_update(struct wpa_supplicant *wpa_s,
 	wait_time = wpa_s->max_remain_on_chan;
 	if (wait_time > 2000)
 		wait_time = 2000;
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
-		MAC2STR(dst), freq, freq_offset, DPP_PA_PRIV_PEER_INTRO_QUERY);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(dst), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		DPP_PA_PRIV_PEER_INTRO_QUERY,
+		dpp_pa_frame_type_txt(DPP_PA_PRIV_PEER_INTRO_QUERY));
 	offchannel_send_action(wpa_s, freq, freq_offset, dst, wpa_s->own_addr, broadcast,
 			       wpabuf_head(msg), wpabuf_len(msg),
 			       wait_time, wpas_dpp_tx_priv_intro_status, 0);
@@ -4192,7 +4656,7 @@ wpas_dpp_rx_priv_peer_intro_notify(struct wpa_supplicant *wpa_s,
 		   MACSTR, MAC2STR(src));
 	if (is_zero_ether_addr(wpa_s->dpp_intro_bssid) ||
 	    !ether_addr_equal(src, wpa_s->dpp_intro_bssid)) {
-		wpa_printf(MSG_DEBUG, "DPP: Not waiting for response from "
+		wpa_printf(MSG_INFO, "DPP: Not waiting for response from "
 			   MACSTR " - drop", MAC2STR(src));
 		return;
 	}
@@ -4204,7 +4668,7 @@ wpas_dpp_rx_priv_peer_intro_notify(struct wpa_supplicant *wpa_s,
 	}
 	if (!ssid || !ssid->dpp_connector || !ssid->dpp_netaccesskey ||
 	    !ssid->dpp_csign) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Profile not found for network introduction");
 		return;
 	}
@@ -4212,14 +4676,14 @@ wpas_dpp_rx_priv_peer_intro_notify(struct wpa_supplicant *wpa_s,
 	trans_id = dpp_get_attr(buf, len, DPP_ATTR_TRANSACTION_ID,
 			       &trans_id_len);
 	if (!trans_id || trans_id_len != 1) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Peer did not include Transaction ID");
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR
 			" fail=missing_transaction_id", MAC2STR(src));
 		goto fail;
 	}
 	if (trans_id[0] != TRANSACTION_ID) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Ignore frame with unexpected Transaction ID %u",
 			   trans_id[0]);
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR
@@ -4229,7 +4693,7 @@ wpas_dpp_rx_priv_peer_intro_notify(struct wpa_supplicant *wpa_s,
 
 	connector = dpp_get_attr(buf, len, DPP_ATTR_CONNECTOR, &connector_len);
 	if (!connector) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Peer did not include its Connector");
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR
 			" fail=missing_connector", MAC2STR(src));
@@ -4239,7 +4703,7 @@ wpas_dpp_rx_priv_peer_intro_notify(struct wpa_supplicant *wpa_s,
 	version = dpp_get_attr(buf, len, DPP_ATTR_PROTOCOL_VERSION,
 			       &version_len);
 	if (!version || version_len < 1) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Peer did not include valid Version");
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR
 			" fail=missing_version", MAC2STR(src));
@@ -4311,9 +4775,189 @@ fail:
 #endif /* CONFIG_DPP3 */
 
 
+#ifdef CONFIG_TESTING_OPTIONS
+
+/*
+ * DPP fault injection. Use this to inject late or missing TX status for a
+ * dpp frame.
+ *
+ * SET dpp_test_tx_noack <type>
+ *	Report the TX status of DPP frames of <type> as no-ACK.
+ * SET dpp_test_tx_status_delay <type>:<delay_ms>
+ *	Deliver the TX status of DPP frames of <type> <delay_ms> late.
+ *
+ * <type> is enum dpp_public_action_frame_type; -1 disables the fault.
+ * Invalid frame type is rejected. FLUSH clears all of them.
+ * When delay_ms is not given, default to 0.
+ */
+
+int wpas_dpp_test_set_fault(const char *value, u32 *types,
+			    unsigned int *delay_ms)
+{
+	const char *pos;
+	char *end;
+	long type, delay;
+
+	type = strtol(value, &end, 10);
+	if (end == value || (*end && *end != ':')) {
+		wpa_printf(MSG_ERROR, "%s: Failed parsing DPP frame type", __func__);
+		return -1;
+	}
+
+	if (type == -1) {
+		*types = 0;
+		wpa_printf(MSG_DEBUG, "%s: Disabling the given fault injection", __func__);
+		return 0;
+	}
+
+	if (!dpp_is_valid_type(type)) {
+		wpa_printf(MSG_ERROR, "%s: Invalid DPP frame type given", __func__);
+		return -1;
+	}
+
+	*types = BIT(type);
+	if (!delay_ms)
+		return 0;
+
+	pos = *end == ':' ? end + 1 : NULL;
+	if (!pos) {
+		*delay_ms = 0;
+	} else {
+		delay = strtol(pos, &end, 10);
+		if (end == pos || *end || delay < 0) {
+			wpa_printf(MSG_ERROR,
+				"%s: Failed to parse time or time given can't be negative",
+				__func__);
+			return -1;
+		}
+		*delay_ms = delay;
+	}
+
+	return 0;
+}
+
+
+static void wpas_dpp_test_tx_status_cb(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+	struct wpabuf *frame = wpa_s->dpp_test_tx_status_frame;
+
+	if (!frame)
+		return;
+	wpa_s->dpp_test_tx_status_frame = NULL;
+
+	wpa_printf(MSG_INFO,
+		   "TESTING: Deliver delayed TX status of DPP frame type %u",
+		   wpabuf_head_u8(frame)[24 + 7]);
+	wpa_s->dpp_test_tx_status_redelivering = true;
+	offchannel_send_action_tx_status(wpa_s, wpa_s->dpp_test_tx_status_dst,
+					 wpabuf_head(frame), wpabuf_len(frame),
+					 wpa_s->dpp_test_tx_status_result);
+	wpa_s->dpp_test_tx_status_redelivering = false;
+	wpabuf_free(frame);
+}
+
+
+/**
+ * wpas_dpp_test_tx_status - Apply TX status faults to an Action frame
+ * @wpa_s: Pointer to wpa_supplicant data
+ * @dst: Destination of the frame
+ * @data: The transmitted frame, starting from the IEEE 802.11 header
+ * @data_len: Length of @data
+ * @result: TX status result; may be overridden
+ * Returns: 1 if the TX status was deferred and must not be processed now
+ *
+ * A deferred status is re-delivered through offchannel_send_action_tx_status(),
+ * so a newer frame sent in the meantime replaces the pending one exactly as it
+ * would with a slow driver.
+ */
+int wpas_dpp_test_tx_status(struct wpa_supplicant *wpa_s, const u8 *dst,
+			    const u8 *data, size_t data_len,
+			    enum offchannel_send_action_result *result)
+{
+	const u8 *pos = data + 24;
+	unsigned int ms = wpa_s->dpp_test_tx_status_delay_ms;
+	u8 dpp_type;
+	int action_category;
+	int action_code;
+	const u8 *action_oui;
+	u8 oui_dpp_id;
+
+	/* Early exit when no fault is set */
+	if (!wpa_s->dpp_test_tx_status_delay && !wpa_s->dpp_test_tx_noack)
+		return 0;
+
+	/* Size need to be at least 802.11 header frame + DPP Public Action Header */
+	if (data_len < 24 + 8)
+		return 0;
+
+	action_category = pos[0];
+	action_code = pos[1];
+	action_oui = &pos[2];
+	oui_dpp_id = pos[5];
+	/* Check that it is a DPP frame */
+	if (action_category != WLAN_ACTION_PUBLIC ||
+	    action_code != WLAN_PA_VENDOR_SPECIFIC ||
+	    WPA_GET_BE24(action_oui) != OUI_WFA || oui_dpp_id != DPP_OUI_TYPE)
+		return 0;
+
+	dpp_type = pos[7];
+	if (!dpp_is_valid_type(dpp_type))
+		return 0;
+
+	if ((wpa_s->dpp_test_tx_status_delay & BIT(dpp_type)) &&
+	    !wpa_s->dpp_test_tx_status_redelivering) {
+		if (wpa_s->dpp_test_tx_status_frame) {
+			wpa_printf(MSG_INFO,
+				   "TESTING: Delayed TX status already pending - do not delay DPP frame type %u",
+				   dpp_type);
+		} else {
+			wpa_s->dpp_test_tx_status_frame =
+				wpabuf_alloc_copy(data, data_len);
+			if (wpa_s->dpp_test_tx_status_frame) {
+				os_memcpy(wpa_s->dpp_test_tx_status_dst, dst,
+					  ETH_ALEN);
+				wpa_s->dpp_test_tx_status_result = *result;
+				wpa_printf(MSG_INFO,
+					   "TESTING: Delay TX status of DPP frame type %u by %u ms",
+					   dpp_type, ms);
+				eloop_register_timeout(
+					ms / 1000, (ms % 1000) * 1000,
+					wpas_dpp_test_tx_status_cb, wpa_s,
+					NULL);
+				return 1;
+			}
+		}
+	}
+
+	if ((wpa_s->dpp_test_tx_noack & BIT(dpp_type)) &&
+	    *result == OFFCHANNEL_SEND_ACTION_SUCCESS) {
+		wpa_printf(MSG_INFO,
+			   "TESTING: Report TX status of DPP frame type %u as no-ACK",
+			   dpp_type);
+		*result = OFFCHANNEL_SEND_ACTION_NO_ACK;
+	}
+
+	return 0;
+}
+
+
+static void wpas_dpp_test_faults_deinit(struct wpa_supplicant *wpa_s)
+{
+	eloop_cancel_timeout(wpas_dpp_test_tx_status_cb, wpa_s, NULL);
+	wpabuf_free(wpa_s->dpp_test_tx_status_frame);
+	wpa_s->dpp_test_tx_status_frame = NULL;
+	wpa_s->dpp_test_tx_noack = 0;
+	wpa_s->dpp_test_tx_status_delay = 0;
+	wpa_s->dpp_test_tx_status_delay_ms = 0;
+}
+
+#endif /* CONFIG_TESTING_OPTIONS */
+
+
 void wpas_dpp_rx_action(struct wpa_supplicant *wpa_s, const u8 *src,
 			const u8 *buf, size_t len, unsigned int freq,
-			unsigned int freq_offset)
+			unsigned int freq_offset, int ssi_signal)
 {
 	u8 crypto_suite;
 	enum dpp_public_action_frame_type type;
@@ -4333,8 +4977,8 @@ void wpas_dpp_rx_action(struct wpa_supplicant *wpa_s, const u8 *src,
 
 	wpa_printf(MSG_DEBUG,
 		   "DPP: Received DPP Public Action frame crypto suite %u type %d from "
-		   MACSTR " freq=%u",
-		   crypto_suite, type, MAC2STR(src), freq);
+		   MACSTR " freq=%u rssi=%d",
+		   crypto_suite, type, MAC2STR(src), freq, ssi_signal);
 #ifdef CONFIG_TESTING_OPTIONS
 	if (wpa_s->dpp_discard_public_action &&
 	    type != DPP_PA_PEER_DISCOVERY_RESP &&
@@ -4345,22 +4989,35 @@ void wpas_dpp_rx_action(struct wpa_supplicant *wpa_s, const u8 *src,
 	}
 #endif /* CONFIG_TESTING_OPTIONS */
 	if (crypto_suite != 1) {
-		wpa_printf(MSG_DEBUG, "DPP: Unsupported crypto suite %u",
+		wpa_printf(MSG_INFO, "DPP: Unsupported crypto suite %u",
 			   crypto_suite);
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_RX "src=" MACSTR
-			" freq=%u freq_offset=%d type=%d ignore=unsupported-crypto-suite",
-			MAC2STR(src), freq, freq_offset, type);
+			" freq=%u freq_offset=%d chan=%d type=%d type_str=%s ignore=unsupported-crypto-suite rssi=%d",
+			MAC2STR(src), freq, freq_offset,
+			ieee80211_freq_to_display_chan(freq, freq_offset,
+						       wpa_s->conf->country),
+			type, dpp_pa_frame_type_txt(type), ssi_signal);
 		return;
 	}
 	wpa_hexdump(MSG_MSGDUMP, "DPP: Received message attributes", buf, len);
 	if (dpp_check_attrs(buf, len) < 0) {
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_RX "src=" MACSTR
-			" freq=%u freq_offset=%d type=%d ignore=invalid-attributes",
-			MAC2STR(src), freq, freq_offset, type);
+			" freq=%u freq_offset=%d chan=%d type=%d type_str=%s ignore=invalid-attributes rssi=%d",
+			MAC2STR(src), freq, freq_offset,
+			ieee80211_freq_to_display_chan(freq, freq_offset,
+						       wpa_s->conf->country),
+			type, dpp_pa_frame_type_txt(type), ssi_signal);
 		return;
 	}
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_RX "src=" MACSTR " freq=%u freq_offset=%d type=%d",
-		MAC2STR(src), freq, freq_offset, type);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_RX "src=" MACSTR
+		" freq=%u freq_offset=%d chan=%d type=%d type_str=%s rssi=%d",
+		MAC2STR(src), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		type, dpp_pa_frame_type_txt(type), ssi_signal);
+
+	dpp_session_note_frame_rx(wpas_dpp_frame_sess(wpa_s, src, type), type,
+				  wpas_dpp_sess_freq_khz(freq, freq_offset),
+				  ssi_signal, wpa_s->conf->country);
 
 	switch (type) {
 	case DPP_PA_AUTHENTICATION_REQ:
@@ -4442,7 +5099,7 @@ void wpas_dpp_rx_action(struct wpa_supplicant *wpa_s, const u8 *src,
 #endif /* MM_IOT_DPP_DISABLE_PRIVATE_PEER_INTRO */
 #endif /* CONFIG_DPP3 */
 	default:
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Ignored unsupported frame subtype %d", type);
 		break;
 	}
@@ -4488,12 +5145,12 @@ wpas_dpp_gas_req_handler(void *ctx, void *resp_ctx, const u8 *sa,
 		   MAC2STR(sa));
 	if (!auth || (!auth->auth_success && !auth->reconfig_success) ||
 	    !ether_addr_equal(sa, auth->peer_mac_addr)) {
-		wpa_printf(MSG_DEBUG, "DPP: No matching exchange in progress");
+		wpa_printf(MSG_INFO, "DPP: No matching exchange in progress");
 		return NULL;
 	}
 
 	if (wpa_s->dpp_auth_ok_on_ack && auth->configurator) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Have not received ACK for Auth Confirm yet - assume it was received based on this GAS request");
 		/* wpas_dpp_auth_success() would normally have been called from
 		 * TX status handler, but since there was no such handler call
@@ -4584,6 +5241,8 @@ wpas_dpp_gas_req_handler(void *ctx, void *resp_ctx, const u8 *sa,
 	auth->conf_resp = resp;
 	if (!resp) {
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONF_FAILED);
+		dpp_session_end(wpa_s, &auth->sess,
+				DPP_RESULT_CONF_NO_MATCHING_CONFIG);
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
 	}
@@ -4602,7 +5261,7 @@ wpas_dpp_gas_status_handler(void *ctx, struct wpabuf *resp, int ok)
 		return;
 	}
 	if (auth->conf_resp != resp) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Ignore GAS status report (ok=%d) for unknown response",
 			ok);
 		wpabuf_free(resp);
@@ -4648,28 +5307,21 @@ wpas_dpp_gas_status_handler(void *ctx, struct wpabuf *resp, int ok)
 #endif /* CONFIG_DPP2 */
 	offchannel_send_action_done(wpa_s);
 	wpas_dpp_listen_stop(wpa_s);
-	if (ok)
+	if (ok) {
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONF_SENT "conf_status=%d",
 			auth->conf_resp_status);
-	else
+		dpp_session_end(wpa_s, &auth->sess, DPP_RESULT_SUCCESS);
+	} else {
 		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONF_FAILED);
+		dpp_session_end(wpa_s, &auth->sess,
+				DPP_RESULT_CONF_SEND_FAILED);
+	}
+
 	dpp_auth_deinit(wpa_s->dpp_auth);
 	wpa_s->dpp_auth = NULL;
 	wpabuf_free(resp);
 #ifdef CONFIG_DPP3
-	if (!wpa_s->dpp_pb_result_indicated && wpas_dpp_pb_active(wpa_s)) {
-		if (ok) {
-			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_PB_RESULT
-				"success");
-			MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_PB_RESULT, pb_result,
-					   .result = MORSE_DPP_PB_RESULT_SUCCESS);
-		} else {
-			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_PB_RESULT
-				"could-not-connect");
-			MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_PB_RESULT, pb_result,
-					   .result = MORSE_DPP_PB_RESULT_COULD_NOT_CONNECT);
-		}
-		wpa_s->dpp_pb_result_indicated = true;
+	if (wpas_dpp_pb_active(wpa_s)) {
 		if (ok)
 			wpas_dpp_remove_pb_hash(wpa_s);
 		wpas_dpp_push_button_stop(wpa_s);
@@ -4721,8 +5373,10 @@ wpas_dpp_tx_introduction_status(struct wpa_supplicant *wpa_s,
 		   " dst=" MACSTR " result=%s (DPP Peer Discovery Request)",
 		   freq, freq_offset, MAC2STR(dst), res_txt);
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX_STATUS "dst=" MACSTR
-		" freq=%u freq_offset=%u result=%s",
-		MAC2STR(dst), freq, freq_offset, res_txt);
+		" freq=%u freq_offset=%u chan=%d result=%s",
+		MAC2STR(dst), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		res_txt);
 	/* TODO: Time out wait for response more quickly in error cases? */
 }
 
@@ -4750,7 +5404,7 @@ static int wpas_dpp_start_private_peer_intro(struct wpa_supplicant *wpa_s,
 
 	conn_ver = dpp_get_connector_version(ssid->dpp_connector);
 	if (conn_ver > 0 && ver != conn_ver) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Use Connector version %d instead of current protocol version %d",
 			   conn_ver, ver);
 		ver = conn_ver;
@@ -4767,8 +5421,13 @@ static int wpas_dpp_start_private_peer_intro(struct wpa_supplicant *wpa_s,
 	wait_time = wpa_s->max_remain_on_chan;
 	if (wait_time > 2000)
 		wait_time = 2000;
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
-		MAC2STR(bss->bssid), bss->freq, bss->freq_offset, DPP_PA_PRIV_PEER_INTRO_QUERY);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(bss->bssid), bss->freq, bss->freq_offset,
+		ieee80211_freq_to_display_chan(bss->freq, bss->freq_offset,
+					       wpa_s->conf->country),
+		DPP_PA_PRIV_PEER_INTRO_QUERY,
+		dpp_pa_frame_type_txt(DPP_PA_PRIV_PEER_INTRO_QUERY));
 	offchannel_send_action(wpa_s, bss->freq, bss->freq_offset,
 			       bss->bssid, wpa_s->own_addr,
 			       broadcast,
@@ -4907,7 +5566,7 @@ skip_connector:
 
 		conn_ver = dpp_get_connector_version(ssid->dpp_connector);
 		if (conn_ver > 0 && ver != conn_ver) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Use Connector version %d instead of current protocol version %d",
 				   conn_ver, ver);
 			ver = conn_ver;
@@ -4936,8 +5595,13 @@ skip_proto_ver:
 	wait_time = wpa_s->max_remain_on_chan;
 	if (wait_time > 2000)
 		wait_time = 2000;
-	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u freq_offset=%u type=%d",
-		MAC2STR(bss->bssid), bss->freq, bss->freq_offset, DPP_PA_PEER_DISCOVERY_REQ);
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR
+		" freq=%u freq_offset=%u chan=%d type=%d type_str=%s",
+		MAC2STR(bss->bssid), bss->freq, bss->freq_offset,
+		ieee80211_freq_to_display_chan(bss->freq, bss->freq_offset,
+					       wpa_s->conf->country),
+		DPP_PA_PEER_DISCOVERY_REQ,
+		dpp_pa_frame_type_txt(DPP_PA_PEER_DISCOVERY_REQ));
 	offchannel_send_action(wpa_s, bss->freq, bss->freq_offset,
 			       bss->bssid, wpa_s->own_addr,
 			       broadcast,
@@ -4992,12 +5656,12 @@ int wpas_dpp_pkex_add(struct wpa_supplicant *wpa_s, const char *cmd)
 	pos += 5;
 	own_bi = dpp_bootstrap_get_id(wpa_s->dpp, atoi(pos));
 	if (!own_bi) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Identified bootstrap info not found");
 		return -1;
 	}
 	if (own_bi->type != DPP_BOOTSTRAP_PKEX) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Identified bootstrap info not for PKEX");
 		return -1;
 	}
@@ -5087,6 +5751,9 @@ int wpas_dpp_pkex_remove(struct wpa_supplicant *wpa_s, const char *id)
 	wpa_s->dpp_pkex_auth_cmd = NULL;
 	wpa_s->dpp_pkex_bi = NULL;
 	/* TODO: Remove dpp_pkex only if it is for the identified PKEX code */
+	if (wpa_s->dpp_pkex)
+		dpp_session_end(wpa_s, &wpa_s->dpp_pkex->sess,
+				DPP_RESULT_PKEX_CODE_REMOVED);
 	dpp_pkex_free(wpa_s->dpp_pkex);
 	wpa_s->dpp_pkex = NULL;
 	return 0;
@@ -5097,12 +5764,19 @@ void wpas_dpp_stop(struct wpa_supplicant *wpa_s)
 {
 	if (wpa_s->dpp_auth || wpa_s->dpp_pkex || wpa_s->dpp_pkex_wait_auth_req)
 		offchannel_send_action_done(wpa_s);
+	if (wpa_s->dpp_auth)
+		dpp_session_end(wpa_s, &wpa_s->dpp_auth->sess,
+				DPP_RESULT_ABORTED);
+	if (wpa_s->dpp_pkex)
+		dpp_session_end(wpa_s, &wpa_s->dpp_pkex->sess,
+				DPP_RESULT_ABORTED);
+	dpp_session_end(wpa_s, &wpa_s->dpp_handover_sess, DPP_RESULT_ABORTED);
 	dpp_auth_deinit(wpa_s->dpp_auth);
 	wpa_s->dpp_auth = NULL;
 	dpp_pkex_free(wpa_s->dpp_pkex);
 	wpa_s->dpp_pkex = NULL;
 	wpa_s->dpp_pkex_wait_auth_req = false;
-	if (wpa_s->dpp_gas_client && wpa_s->dpp_gas_dialog_token >= 0)
+	if (wpa_s->gas && wpa_s->dpp_gas_client && wpa_s->dpp_gas_dialog_token >= 0)
 		gas_query_stop(wpa_s->gas, wpa_s->dpp_gas_dialog_token);
 #ifdef CONFIG_DPP3
 	wpas_dpp_push_button_stop(wpa_s);
@@ -5202,12 +5876,6 @@ int wpas_dpp_init(struct wpa_supplicant *wpa_s)
 	wpas_dpp_chirp_forever_start_after(wpa_s,
 		DEFAULT_CHIRP_FOREVER_START_DELAY_S);
 #endif /* CONFIG_DPP2 && !MM_IOT_DPP_DISABLE_CONFIG_KEY */
-#ifdef CONFIG_DPP2
-	if (wpa_s->dpp)
-		eloop_register_timeout(CHIRP_FOREVER_WATCHDOG_INTERVAL_S, 0,
-				       wpas_dpp_chirp_forever_watchdog_cb,
-				       wpa_s, NULL);
-#endif /* CONFIG_DPP2 */
 	return wpa_s->dpp ? 0 : -1;
 }
 
@@ -5222,6 +5890,7 @@ void wpas_dpp_deinit(struct wpa_supplicant *wpa_s)
 	os_free(wpa_s->dpp_groups_override);
 	wpa_s->dpp_groups_override = NULL;
 	wpa_s->dpp_ignore_netaccesskey_mismatch = 0;
+	wpas_dpp_test_faults_deinit(wpa_s);
 #endif /* CONFIG_TESTING_OPTIONS */
 	if (!wpa_s->dpp)
 		return;
@@ -5235,6 +5904,7 @@ void wpas_dpp_deinit(struct wpa_supplicant *wpa_s)
 	eloop_cancel_timeout(wpas_dpp_drv_wait_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_tx_auth_resp_roc_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_neg_freq_timeout, wpa_s, NULL);
+	eloop_cancel_timeout(wpas_dpp_resume_connection, wpa_s, NULL);
 #ifdef CONFIG_DPP2
 	eloop_cancel_timeout(wpas_dpp_chirp_forever_cb, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_chirp_forever_watchdog_cb, wpa_s, NULL);
@@ -5257,6 +5927,9 @@ void wpas_dpp_deinit(struct wpa_supplicant *wpa_s)
 #endif /* CONFIG_DPP3 */
 	offchannel_send_action_done(wpa_s);
 	wpas_dpp_listen_stop(wpa_s);
+	dpp_session_end(wpa_s, &wpa_s->dpp_pb_sess, DPP_RESULT_IFACE_DEINIT);
+	dpp_session_end_if_engaged(wpa_s, &wpa_s->dpp_chirp_sess,
+				   DPP_RESULT_IFACE_DEINIT);
 	wpas_dpp_stop(wpa_s);
 	wpas_dpp_pkex_remove(wpa_s, "*");
 	os_memset(wpa_s->dpp_intro_bssid, 0, ETH_ALEN);
@@ -5284,7 +5957,7 @@ static int wpas_dpp_build_conf_resp(struct wpa_supplicant *wpa_s,
 	eloop_cancel_timeout(wpas_dpp_gas_initial_resp_timeout, wpa_s, NULL);
 	if (gas_server_set_resp(wpa_s->gas_server, auth->config_resp_ctx,
 				resp) < 0) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Could not find pending GAS response");
 		wpabuf_free(resp);
 		return -1;
@@ -5315,7 +5988,7 @@ int wpas_dpp_conf_set(struct wpa_supplicant *wpa_s, const char *cmd)
 #endif /* CONFIG_DPP2 */
 
 	if (!auth || !auth->waiting_config) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No authentication exchange waiting for configuration information");
 		return -1;
 	}
@@ -5324,7 +5997,7 @@ int wpas_dpp_conf_set(struct wpa_supplicant *wpa_s, const char *cmd)
 	     (unsigned int) peer != auth->peer_bi->id) &&
 	    (!auth->tmp_peer_bi ||
 	     (unsigned int) peer != auth->tmp_peer_bi->id)) {
-		wpa_printf(MSG_DEBUG, "DPP: Peer mismatch");
+		wpa_printf(MSG_INFO, "DPP: Peer mismatch");
 		return -1;
 	}
 
@@ -5441,8 +6114,13 @@ static void wpas_dpp_chirp_tx_status(struct wpa_supplicant *wpa_s,
 {
 	eloop_cancel_timeout(wpas_dpp_chirp_tx_status_timeout, wpa_s, NULL);
 
+	dpp_session_note_tx(&wpa_s->dpp_chirp_sess, dst,
+			     wpas_dpp_sess_freq_khz(freq, freq_offset),
+			     wpas_dpp_tx_status_to_session(result),
+			     wpa_s->conf->country);
+
 	if (result == OFFCHANNEL_SEND_ACTION_FAILED) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to send chirp on %d.%03d MHz",
+		wpa_printf(MSG_INFO, "DPP: Failed to send chirp on %d.%03d MHz",
 			   freq, freq_offset);
 		if (eloop_register_timeout(0, 0, wpas_dpp_chirp_next,
 					   wpa_s, NULL) < 0)
@@ -5489,8 +6167,10 @@ static void wpas_dpp_chirp_start(struct wpa_supplicant *wpa_s)
 	freq_offset = wpa_s->dpp_chirp_freq_khz % 1000;
 	wpa_printf(MSG_DEBUG, "DPP: Chirp on %d.%03d MHz", freq, freq_offset);
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%d"
-		" freq_offset=%d type=%d",
-		MAC2STR(broadcast), freq, freq_offset, type);
+		" freq_offset=%d chan=%d type=%d type_str=%s",
+		MAC2STR(broadcast), freq, freq_offset,
+		ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+		type, dpp_pa_frame_type_txt(type));
 	if (offchannel_send_action(
 		    wpa_s, freq, freq_offset, broadcast,
 		    wpa_s->own_addr, broadcast,
@@ -5513,7 +6193,7 @@ static void log_dpp_presence_ann_channels(struct wpa_supplicant *wpa_s, int *fre
 		return;
 
 	n_freqs = int_array_len(freqs_khz);
-	wpa_printf(MSG_DEBUG, "DPP: Announcing presence on %d channels", n_freqs);
+	wpa_printf(MSG_INFO, "DPP: Announcing presence on %d channels", n_freqs);
 	for (i = 0; i < n_freqs; i++) {
 		int freq = freqs_khz[i] / 1000;
 #ifdef CONFIG_MORSE_5GHZ_MAPPED
@@ -5521,7 +6201,7 @@ static void log_dpp_presence_ann_channels(struct wpa_supplicant *wpa_s, int *fre
 		int chan_s1g = morse_ht_freq_to_s1g_chan(freq, country);
 		int op_bw_s1g = morse_s1g_chan_to_bw(chan_s1g);
 
-		wpa_printf(MSG_DEBUG, "DPP:    [%d] %d MHz (S1G operating:%d MHz)", chan_s1g,
+		wpa_printf(MSG_INFO, "DPP:    [%d] %d MHz (S1G operating: %d MHz)", chan_s1g,
 			   freq, op_bw_s1g);
 #else
 		int freq_offset = freqs_khz[i] % 1000;
@@ -5708,11 +6388,24 @@ static void wpas_dpp_chirp_scan_res_handler(struct wpa_supplicant *wpa_s,
 	if (!bi && !wpa_s->dpp_reconfig_ssid)
 		return;
 
-	wpa_s->dpp_chirp_scan_done = 1;
+	if (!wpa_s->dpp_chirp_scan_retries) {
+		os_free(wpa_s->dpp_chirp_freqs_khz);
+		wpa_s->dpp_chirp_freqs_khz = wpas_dpp_presence_ann_channels(wpa_s, bi);
+	}
 
-	os_free(wpa_s->dpp_chirp_freqs_khz);
-	wpa_s->dpp_chirp_freqs_khz = wpas_dpp_presence_ann_channels(wpa_s, bi);
+	wpa_s->dpp_chirp_scan_retries++;
 	wpas_dpp_presence_ann_append_scan_results(wpa_s, &wpa_s->dpp_chirp_freqs_khz);
+
+	if (wpa_s->dpp_chirp_scan_retries < DPP_PRESENCE_ANNOUNCEMENT_SCAN_TRIES) {
+		wpa_s->scan_req = MANUAL_SCAN_REQ;
+		wpa_s->scan_res_handler = wpas_dpp_chirp_scan_res_handler;
+		wpa_s->next_scan_dwell_duration = DPP_RETRY_SCAN_DWELL_TU;
+		wpa_supplicant_req_scan(wpa_s, 0, 500000);
+		return;
+	}
+
+	wpa_s->dpp_chirp_scan_retries = 0;
+	wpa_s->dpp_chirp_scan_done = 1;
 	log_dpp_presence_ann_channels(wpa_s, wpa_s->dpp_chirp_freqs_khz);
 
 	if (!wpa_s->dpp_chirp_freqs_khz ||
@@ -5748,6 +6441,7 @@ static void wpas_dpp_chirp_next(void *eloop_ctx, void *timeout_ctx)
 			wpa_s->scan_req = MANUAL_SCAN_REQ;
 			wpa_s->scan_res_handler =
 				wpas_dpp_chirp_scan_res_handler;
+			wpa_s->dpp_chirp_scan_retries = 0;
 			wpa_supplicant_req_scan(wpa_s, 0, 0);
 			return;
 		}
@@ -5760,7 +6454,7 @@ static void wpas_dpp_chirp_next(void *eloop_ctx, void *timeout_ctx)
 			if (wpa_s->dpp_chirp_freqs_khz[i] == wpa_s->dpp_chirp_freq_khz)
 				break;
 		if (!wpa_s->dpp_chirp_freqs_khz[i]) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Previous chirp freq %d not found",
 				   wpa_s->dpp_chirp_freq_khz);
 			return;
@@ -5802,10 +6496,16 @@ static void wpas_dpp_chirp_next(void *eloop_ctx, void *timeout_ctx)
 }
 
 
+static bool wpas_dpp_chirp_forever_active(struct wpa_supplicant *wpa_s)
+{
+	return wpa_s->dpp && wpa_s->conf->dpp_chirp_forever && !wpa_s->conf->ssid;
+}
+
+
 static int wpas_dpp_chirp_forever(struct wpa_supplicant *wpa_s)
 {
-	if (!wpa_s->conf->dpp_chirp_forever || wpa_s->conf->ssid)
-		return 0; /* chirp forever disabled and/or in provisioned state */
+	if (!wpas_dpp_chirp_forever_active(wpa_s))
+		return -1; /* chirp forever disabled and/or in provisioned state */
 
 	eloop_cancel_timeout(wpas_dpp_chirp_forever_cb, wpa_s, NULL);
 	return wpas_dpp_chirp(wpa_s, "dpp_chirp own=1");
@@ -5823,44 +6523,44 @@ static void wpas_dpp_chirp_forever_cb(void *eloop_ctx, void *timeout_ctx)
 static void wpas_dpp_chirp_forever_start_after(struct wpa_supplicant *wpa_s,
 	unsigned int secs)
 {
+	if (!wpas_dpp_chirp_forever_active(wpa_s))
+		return;
+
 	eloop_register_timeout(secs, 0,  wpas_dpp_chirp_forever_cb, wpa_s, NULL);
+	eloop_register_timeout(secs + CHIRP_FOREVER_WATCHDOG_INTERVAL_S, 0,
+			       wpas_dpp_chirp_forever_watchdog_cb,
+			       wpa_s, NULL);
 }
 
+
 /*
- * Periodic fallback: This is invoked every CHIRP_FOREVER_WATCHDOG_INTERVAL_S
- * seconds for the lifetime of the interface and restarts chirping whenever
+ * Periodic fallback: Once chirping has started, this is invoked every
+ * CHIRP_FOREVER_WATCHDOG_INTERVAL_S seconds and restarts chirping whenever
  * an unprovisioned device is idle.
  */
 static void wpas_dpp_chirp_forever_watchdog_cb(void *eloop_ctx, void *timeout_ctx)
 {
 	int ret;
 	struct wpa_supplicant *wpa_s = eloop_ctx;
+	struct dpp_session *sess;
 
-	if (!wpa_s->dpp || !wpa_s->conf->dpp_chirp_forever || wpa_s->conf->ssid)
+	if (!wpas_dpp_chirp_forever_active(wpa_s))
 		return;
 
-	if (wpa_s->dpp_auth) {
+	sess = wpas_dpp_exchange_sess(wpa_s);
+	if (sess) {
 		wpa_printf(MSG_DEBUG,
-			   "DPP: Watchdog: DPP exchange in progress");
+			   "DPP: Watchdog: session %u (%s) in progress, reached %s",
+			   sess->id, dpp_method_slug(sess->method),
+			   dpp_stage_slug(sess->stage));
 		goto rearm;
 	}
-
-	if (wpa_s->dpp_pkex || wpa_s->dpp_pkex_wait_auth_req) {
-		wpa_printf(MSG_DEBUG,
-			   "DPP: Watchdog: PKEX bootstrapping in progress");
-		goto rearm;
-	}
-
-#ifdef CONFIG_DPP3
-	if (wpa_s->dpp_pb_announcement) {
-		wpa_printf(MSG_DEBUG,
-			   "DPP: Watchdog: push button session in progress");
-		goto rearm;
-	}
-#endif /* CONFIG_DPP3 */
 
 	if (wpa_s->dpp_presence_announcement)
 		goto rearm; /* already chirping */
+
+	dpp_session_end_if_engaged(wpa_s, &wpa_s->dpp_chirp_sess,
+				   dpp_session_stall_reason(&wpa_s->dpp_chirp_sess));
 
 	ret = wpas_dpp_chirp_forever(wpa_s);
 	wpa_printf((ret == 0) ? MSG_INFO : MSG_ERROR,
@@ -5883,7 +6583,7 @@ int wpas_dpp_chirp(struct wpa_supplicant *wpa_s, const char *cmd)
 	pos += 5;
 	bi = dpp_bootstrap_get_id(wpa_s->dpp, atoi(pos));
 	if (!bi) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Identified bootstrap info not found");
 		return -1;
 	}
@@ -5910,10 +6610,17 @@ int wpas_dpp_chirp(struct wpa_supplicant *wpa_s, const char *cmd)
 	wpa_s->dpp_presence_announcement = dpp_build_presence_announcement(bi);
 	if (!wpa_s->dpp_presence_announcement)
 		return -1;
+	dpp_session_end_if_engaged(wpa_s, &wpa_s->dpp_chirp_sess,
+				   dpp_session_stall_reason(&wpa_s->dpp_chirp_sess));
+	dpp_session_begin(wpa_s, &wpa_s->dpp_chirp_sess, DPP_METHOD_CHIRP,
+			  DPP_ROLE_ENROLLEE);
+	dpp_session_note_bootstrap_id_own(&wpa_s->dpp_chirp_sess, bi->id);
 	wpa_s->dpp_chirp_iter = iter;
 	wpa_s->dpp_chirp_round = 0;
 	wpa_s->dpp_chirp_scan_done = 0;
 	wpa_s->dpp_chirp_listen = listen_freq;
+	wpa_supplicant_cancel_sched_scan(wpa_s);
+	wpas_dpp_leave_network(wpa_s);
 
 	if (eloop_register_timeout(0, 0, wpas_dpp_chirp_next, wpa_s, NULL) < 0)
 		return -1;
@@ -5924,6 +6631,9 @@ int wpas_dpp_chirp(struct wpa_supplicant *wpa_s, const char *cmd)
 
 void wpas_dpp_chirp_stop(struct wpa_supplicant *wpa_s)
 {
+	/* Chirp stopping does not mean that we can't have a session
+	 * inspired by the chirp, so no dpp_session_end() here.
+	 */
 	if (wpa_s->dpp_presence_announcement ||
 	    wpa_s->dpp_reconfig_ssid) {
 		offchannel_send_action_done(wpa_s);
@@ -5958,7 +6668,7 @@ int wpas_dpp_reconfig(struct wpa_supplicant *wpa_s, const char *cmd)
 	ssid = wpa_config_get_network(wpa_s->conf, atoi(cmd));
 	if (!ssid || !ssid->dpp_connector || !ssid->dpp_netaccesskey ||
 	    !ssid->dpp_csign) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Not a valid network profile for reconfiguration");
 		return -1;
 	}
@@ -5971,7 +6681,7 @@ int wpas_dpp_reconfig(struct wpa_supplicant *wpa_s, const char *cmd)
 	}
 
 	if (wpa_s->dpp_auth) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Not ready to start reconfiguration - pending authentication exchange in progress");
 		return -1;
 	}
@@ -5982,7 +6692,7 @@ int wpas_dpp_reconfig(struct wpa_supplicant *wpa_s, const char *cmd)
 						     ssid->dpp_pp_key,
 						     ssid->dpp_pp_key_len);
 	if (!wpa_s->dpp_reconfig_id) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Failed to generate E-id for reconfiguration");
 		return -1;
 	}
@@ -5998,6 +6708,10 @@ int wpas_dpp_reconfig(struct wpa_supplicant *wpa_s, const char *cmd)
 	wpa_s->dpp_qr_mutual = 0;
 	wpa_s->dpp_reconfig_ssid = ssid;
 	wpa_s->dpp_reconfig_ssid_id = ssid->id;
+	dpp_session_end_if_engaged(wpa_s, &wpa_s->dpp_chirp_sess,
+				   dpp_session_stall_reason(&wpa_s->dpp_chirp_sess));
+	dpp_session_begin(wpa_s, &wpa_s->dpp_chirp_sess, DPP_METHOD_RECONFIG,
+			  DPP_ROLE_ENROLLEE);
 	wpa_s->dpp_chirp_iter = iter;
 	wpa_s->dpp_chirp_round = 0;
 	wpa_s->dpp_chirp_scan_done = 0;
@@ -6029,7 +6743,7 @@ int wpas_dpp_ca_set(struct wpa_supplicant *wpa_s, const char *cmd)
 	}
 
 	if (!auth || !auth->waiting_cert) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No authentication exchange waiting for certificate information");
 		return -1;
 	}
@@ -6039,7 +6753,7 @@ int wpas_dpp_ca_set(struct wpa_supplicant *wpa_s, const char *cmd)
 	     (unsigned int) peer != auth->peer_bi->id) &&
 	    (!auth->tmp_peer_bi ||
 	     (unsigned int) peer != auth->tmp_peer_bi->id)) {
-		wpa_printf(MSG_DEBUG, "DPP: Peer mismatch");
+		wpa_printf(MSG_INFO, "DPP: Peer mismatch");
 		return -1;
 	}
 
@@ -6103,8 +6817,14 @@ static void wpas_dpp_pb_tx_status(struct wpa_supplicant *wpa_s,
 				  const u8 *data, size_t data_len,
 				  enum offchannel_send_action_result result)
 {
+	dpp_session_note_tx(&wpa_s->dpp_pb_sess, dst,
+			     wpas_dpp_sess_freq_khz(freq, freq_offset),
+			     wpas_dpp_tx_status_to_session(result),
+			     wpa_s->conf->country);
+	dpp_session_progress(&wpa_s->dpp_pb_sess, DPP_STAGE_PB_ANNOUNCE);
+
 	if (result == OFFCHANNEL_SEND_ACTION_FAILED) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Failed to send push button announcement on %d.%03d MHz",
 			   freq, freq_offset);
 		if (eloop_register_timeout(0, 0, wpas_dpp_pb_next,
@@ -6157,8 +6877,11 @@ static int wpas_dpp_pb_announce(struct wpa_supplicant *wpa_s, int freq, int freq
 	type = DPP_PA_PB_PRESENCE_ANNOUNCEMENT;
 	if (wpa_s->dpp_pb_announce_count == 1)
 		wpa_msg(wpa_s, MSG_INFO,
-			DPP_EVENT_TX "dst=" MACSTR " freq=%d freq_offset=%d type=%d",
-			MAC2STR(broadcast), freq, freq_offset, type);
+			DPP_EVENT_TX "dst=" MACSTR
+			" freq=%d freq_offset=%d chan=%d type=%d type_str=%s",
+			MAC2STR(broadcast), freq, freq_offset,
+			ieee80211_freq_to_display_chan(freq, freq_offset, wpa_s->conf->country),
+			type, dpp_pa_frame_type_txt(type));
 	if (offchannel_send_action(
 		    wpa_s, freq, freq_offset, broadcast, wpa_s->own_addr, broadcast,
 		    wpabuf_head(msg), wpabuf_len(msg),
@@ -6313,6 +7036,9 @@ static int wpas_dpp_push_button_configurator(struct wpa_supplicant *wpa_s,
 					     const char *cmd)
 {
 	wpa_s->dpp_pb_configurator = true;
+	dpp_session_end(wpa_s, &wpa_s->dpp_pb_sess, DPP_RESULT_REPLACED_BY_PB);
+	dpp_session_begin(wpa_s, &wpa_s->dpp_pb_sess, DPP_METHOD_PUSH_BUTTON,
+			  DPP_ROLE_CONFIGURATOR);
 	wpa_s->dpp_pb_announce_time.sec = 0;
 	wpa_s->dpp_pb_announce_time.usec = 0;
 	str_clear_free(wpa_s->dpp_pb_cmd);
@@ -6344,10 +7070,10 @@ static void wpas_dpp_pb_scan_res_handler(struct wpa_supplicant *wpa_s,
 	wpa_s->dpp_pb_scan_retries++;
 	wpas_dpp_presence_ann_append_scan_results(wpa_s, &wpa_s->dpp_pb_freqs_khz);
 
-	if (wpa_s->dpp_pb_scan_retries < 2) {
+	if (wpa_s->dpp_pb_scan_retries < DPP_PRESENCE_ANNOUNCEMENT_SCAN_TRIES) {
 		wpa_s->scan_req = MANUAL_SCAN_REQ;
 		wpa_s->scan_res_handler = wpas_dpp_pb_scan_res_handler;
-		wpa_s->next_scan_dwell_duration = PUSH_BUTTON_RETRY_SCAN_DWELL_TU;
+		wpa_s->next_scan_dwell_duration = DPP_RETRY_SCAN_DWELL_TU;
 		wpa_supplicant_cancel_sched_scan(wpa_s);
 		wpa_supplicant_req_scan(wpa_s, 0, 500000);
 		return;
@@ -6370,9 +7096,10 @@ int wpas_dpp_push_button(struct wpa_supplicant *wpa_s, const char *cmd)
 	if (!wpa_s->dpp)
 		return -1;
 
+	dpp_session_end(wpa_s, &wpa_s->dpp_pb_sess, DPP_RESULT_REPLACED_BY_PB);
 	wpas_dpp_stop(wpa_s);
 	wpas_dpp_chirp_stop(wpa_s);
-	eloop_cancel_timeout(wpas_dpp_chirp_forever_cb, ELOOP_ALL_CTX, ELOOP_ALL_CTX);
+	eloop_cancel_timeout(wpas_dpp_chirp_forever_cb, wpa_s, NULL);
 
 	os_get_reltime(&wpa_s->dpp_pb_time);
 
@@ -6384,6 +7111,9 @@ int wpas_dpp_push_button(struct wpa_supplicant *wpa_s, const char *cmd)
 	}
 
 	wpa_s->dpp_pb_configurator = false;
+	wpas_dpp_leave_network(wpa_s);
+	dpp_session_begin(wpa_s, &wpa_s->dpp_pb_sess, DPP_METHOD_PUSH_BUTTON,
+			  DPP_ROLE_ENROLLEE);
 
 	wpa_s->dpp_pb_freq_idx = 0;
 	wpa_s->dpp_pb_discovery_round = DPP_PB_DISCOVERY_NOT_STARTED;
@@ -6399,6 +7129,8 @@ int wpas_dpp_push_button(struct wpa_supplicant *wpa_s, const char *cmd)
 		res = -1;
 		goto out;
 	}
+	dpp_session_note_bootstrap_id_own(&wpa_s->dpp_pb_sess,
+					  wpa_s->dpp_pb_bi->id);
 
 	wpa_s->dpp_allowed_roles = DPP_CAPAB_ENROLLEE;
 	wpa_s->dpp_netrole = DPP_NETROLE_STA;
@@ -6422,11 +7154,8 @@ int wpas_dpp_push_button(struct wpa_supplicant *wpa_s, const char *cmd)
 
 	res = 0;
 out:
-
-	/* If push button mode failed to start, restart the chirp forever timer */
 	if (res)
-		wpas_dpp_chirp_forever_start_after(wpa_s,
-			DEFAULT_CHIRP_FOREVER_START_DELAY_S);
+		wpas_dpp_push_button_stop(wpa_s);
 
 	return res;
 }
@@ -6434,8 +7163,15 @@ out:
 
 void wpas_dpp_push_button_stop(struct wpa_supplicant *wpa_s)
 {
+	struct dpp_session *sess;
+
 	if (!wpa_s->dpp)
 		return;
+
+	sess = wpas_dpp_pb_sess(wpa_s);
+	if (sess)
+		dpp_session_end(wpa_s, sess, dpp_session_stall_reason(sess));
+
 	os_free(wpa_s->dpp_pb_freqs_khz);
 	wpa_s->dpp_pb_freqs_khz = NULL;
 	wpabuf_free(wpa_s->dpp_pb_announcement);
@@ -6448,12 +7184,6 @@ void wpas_dpp_push_button_stop(struct wpa_supplicant *wpa_s)
 		os_snprintf(id, sizeof(id), "%u", wpa_s->dpp_pb_bi->id);
 		dpp_bootstrap_remove(wpa_s->dpp, id);
 		wpa_s->dpp_pb_bi = NULL;
-		if (!wpa_s->dpp_pb_result_indicated) {
-			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_PB_RESULT "failed");
-			MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_PB_RESULT, pb_result,
-					   .result = MORSE_DPP_PB_RESULT_FAILED);
-			wpa_s->dpp_pb_result_indicated = true;
-		}
 	}
 
 	wpa_s->dpp_pb_resp_freq = 0;
@@ -6466,22 +7196,14 @@ void wpas_dpp_push_button_stop(struct wpa_supplicant *wpa_s)
 	eloop_cancel_timeout(wpas_dpp_push_button_expire, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_pb_discovery_t1e, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_pb_discovery_t2e, wpa_s, NULL);
-	if (wpas_dpp_pb_active(wpa_s)) {
+	if (wpas_dpp_pb_active(wpa_s))
 		wpa_printf(MSG_DEBUG, "DPP: Stop active push button mode");
-		if (!wpa_s->dpp_pb_result_indicated) {
-			wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_PB_RESULT "failed");
-			MORSE_DPP_EVT_CALL(MORSE_DPP_EVT_PB_RESULT, pb_result,
-					   .result = MORSE_DPP_PB_RESULT_FAILED);
-		}
-	}
 	wpa_s->dpp_pb_time.sec = 0;
 	wpa_s->dpp_pb_time.usec = 0;
 	dpp_pkex_free(wpa_s->dpp_pkex);
 	wpa_s->dpp_pkex = NULL;
 	os_free(wpa_s->dpp_pkex_auth_cmd);
 	wpa_s->dpp_pkex_auth_cmd = NULL;
-
-	wpa_s->dpp_pb_result_indicated = false;
 
 	str_clear_free(wpa_s->dpp_pb_cmd);
 	wpa_s->dpp_pb_cmd = NULL;
@@ -6492,9 +7214,6 @@ void wpas_dpp_push_button_stop(struct wpa_supplicant *wpa_s)
 	}
 
 	offchannel_send_action_done(wpa_s);
-
-	wpas_dpp_chirp_forever_start_after(wpa_s,
-		PUSH_BUTTON_CHIRP_FOREVER_START_DELAY_S);
 }
 
 #endif /* CONFIG_DPP3 */

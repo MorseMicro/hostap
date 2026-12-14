@@ -697,9 +697,6 @@ CONFIG_DPP3=y
 # Enable Target Wake Time (TWT)
 CONFIG_S1G_TWT=y
 
-# Enable Morse Standby Mode
-CONFIG_MORSE_STANDBY_MODE=y
-
 # Enable keep-alive offload
 # If the chip does not support this feature, wpa supplicant will fall back to
 # scheduling the keep-alive itself.
@@ -713,3 +710,6 @@ CONFIG_MORSE_5GHZ_MAPPED=y
 
 # Morse Micro vendor extensions to nl80211
 CONFIG_DRIVER_NL80211_MORSE=y
+
+# Morse Micro worldwide passive scanning
+CONFIG_MORSE_WORLD_SCAN=y

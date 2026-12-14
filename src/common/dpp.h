@@ -17,6 +17,7 @@
 #include "common/wpa_common.h"
 #include "crypto/sha256.h"
 #include "crypto/crypto.h"
+#include "dpp_session.h"
 
 struct hostapd_ip_addr;
 struct dpp_global;
@@ -206,6 +207,7 @@ enum dpp_pkex_ver {
 
 struct dpp_pkex {
 	void *msg_ctx;
+	struct dpp_session sess;
 	unsigned int initiator:1;
 	unsigned int exchange_done:1;
 	unsigned int failed:1;
@@ -290,6 +292,7 @@ struct dpp_asymmetric_key {
 struct dpp_authentication {
 	struct dpp_global *global;
 	void *msg_ctx;
+	struct dpp_session sess;
 	u8 peer_version;
 	const struct dpp_curve_params *curve;
 	const struct dpp_curve_params *new_curve;
@@ -591,7 +594,11 @@ extern size_t dpp_nonce_override_len;
 #endif /* CONFIG_TESTING_OPTIONS */
 
 void dpp_bootstrap_info_free(struct dpp_bootstrap_info *info);
+const char * dpp_pa_frame_type_txt(enum dpp_public_action_frame_type type);
+bool dpp_is_valid_type(int val);
 const char * dpp_bootstrap_type_txt(enum dpp_bootstrap_type type);
+enum dpp_session_method
+dpp_bootstrap_session_method(const struct dpp_bootstrap_info *bi);
 int dpp_parse_uri_chan_list(struct dpp_bootstrap_info *bi,
 			    const char *chan_list);
 int dpp_parse_uri_mac(struct dpp_bootstrap_info *bi, const char *mac);
@@ -915,6 +922,12 @@ enum morse_dpp_event_type {
 	MORSE_DPP_EVT_CONF_RESULT_TX,
 	/** Configuration exchange failed after auth succeeded (enrollee side). */
 	MORSE_DPP_EVT_CONF_FAILED,
+
+	/* Final DPP session outcome; prefer to
+	 * @c MORSE_DPP_EVT_PB_RESULT, @c MORSE_DPP_EVT_AUTH_FAILURE
+	 * and @c MORSE_DPP_EVT_CONF_FAILED
+	 */
+	MORSE_DPP_EVT_RESULT,
 };
 
 /** Reason codes for @c MORSE_DPP_EVT_AUTH_FAILURE. */
@@ -988,6 +1001,14 @@ struct morse_dpp_event {
 			 */
 			const u8 *peer_mac;
 		} auth_req_rx;
+		struct {
+			enum dpp_session_method method;
+			enum dpp_session_role role;
+			/** Outcome; DPP_RESULT_SUCCESS if it worked. */
+			enum dpp_result result;
+			/** Furthest stage the session reached. */
+			enum dpp_stage stage;
+		} result;
 	} args;
 };
 

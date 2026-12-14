@@ -316,13 +316,13 @@ static int dpp_pkex_identifier_match(const u8 *attr_id, u16 attr_id_len,
 				     const char *identifier)
 {
 	if (!attr_id && identifier) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: No PKEX code identifier received, but expected one");
 		return 0;
 	}
 
 	if (attr_id && !identifier) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: PKEX code identifier received, but not expecting one");
 		return 0;
 	}
@@ -330,7 +330,7 @@ static int dpp_pkex_identifier_match(const u8 *attr_id, u16 attr_id_len,
 	if (attr_id && identifier &&
 	    (os_strlen(identifier) != attr_id_len ||
 	     os_memcmp(identifier, attr_id, attr_id_len) != 0)) {
-		wpa_printf(MSG_DEBUG, "DPP: PKEX code identifier mismatch");
+		wpa_printf(MSG_INFO, "DPP: PKEX code identifier mismatch");
 		return 0;
 	}
 
@@ -579,7 +579,7 @@ out:
 	crypto_ec_deinit(ec);
 	return pkex;
 fail:
-	wpa_printf(MSG_DEBUG, "DPP: PKEX Exchange Request processing failed");
+	wpa_printf(MSG_INFO, "DPP: PKEX Exchange Request processing failed");
 	dpp_pkex_free(pkex);
 	pkex = NULL;
 	goto out;
@@ -902,7 +902,7 @@ out:
 	crypto_ec_deinit(ec);
 	return msg;
 fail:
-	wpa_printf(MSG_DEBUG, "DPP: PKEX Exchange Response processing failed");
+	wpa_printf(MSG_INFO, "DPP: PKEX Exchange Response processing failed");
 	goto out;
 }
 
@@ -1196,7 +1196,7 @@ out:
 	wpabuf_free(Y_pub);
 	return msg;
 fail:
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_INFO,
 		   "DPP: PKEX Commit-Reveal Request processing failed");
 	goto out;
 }
@@ -1381,6 +1381,8 @@ void dpp_pkex_free(struct dpp_pkex *pkex)
 {
 	if (!pkex)
 		return;
+	/* Unexpected state, since this should have been ended elsewhere. */
+	dpp_session_end(pkex->msg_ctx, &pkex->sess, DPP_RESULT_SUPERSEDED);
 
 	os_free(pkex->identifier);
 	os_free(pkex->code);
