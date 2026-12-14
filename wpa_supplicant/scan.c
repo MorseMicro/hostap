@@ -20,6 +20,7 @@
 #include "wps_supplicant.h"
 #include "p2p_supplicant.h"
 #include "p2p/p2p.h"
+#include "dpp_supplicant.h"
 #include "hs20_supplicant.h"
 #include "notify.h"
 #include "bss.h"
@@ -483,7 +484,7 @@ static void wpa_supplicant_optimize_freqs(
 				if (bss)
 					break;
 			}
-			if (bss && !disabled_freq(wpa_s, bss->freq)) {
+			if (bss && !disabled_freq(wpa_s, bss->freq, bss->freq_offset)) {
 				params->freqs = os_calloc(2, sizeof(int));
 				if (params->freqs) {
 					wpa_dbg(wpa_s, MSG_DEBUG,
@@ -1196,6 +1197,11 @@ static void wpa_supplicant_scan(void *eloop_ctx, void *timeout_ctx)
 		return;
 	}
 
+#ifdef CONFIG_DPP
+	if (!wpas_dpp_own_scan(wpa_s) && wpas_dpp_defer_connection(wpa_s))
+		return;
+#endif /* CONFIG_DPP */
+
 	/*
 	 * Don't cancel the scan based on ongoing PNO; defer it. Some scans are
 	 * used for changing modes inside wpa_supplicant (roaming,
@@ -1795,6 +1801,11 @@ int wpa_supplicant_req_sched_scan(struct wpa_supplicant *wpa_s)
 		max_sched_scan_ssids = wpa_s->max_sched_scan_ssids;
 	if (max_sched_scan_ssids < 1 || wpa_s->conf->disable_scan_offload)
 		return -1;
+
+#ifdef CONFIG_DPP
+	if (wpas_dpp_defer_connection(wpa_s))
+		return -1;
+#endif /* CONFIG_DPP */
 
 	wpa_s->sched_scan_stop_req = 0;
 

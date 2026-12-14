@@ -212,6 +212,22 @@ static void openssl_disable_fips(void)
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
 static OSSL_PROVIDER *openssl_legacy_provider = NULL;
 static OSSL_PROVIDER *openssl_default_provider = NULL;
+
+
+/* OSSL_PROVIDER_available() tries to activate the provider, so when fips.so is
+ * not installed it leaves a DSO load failure on the OpenSSL error queue. Clear
+ * it so that it is not reported later by an unrelated operation that pops the
+ * oldest queue entry.
+ */
+static bool openssl_fips_provider_available(void)
+{
+	if (OSSL_PROVIDER_available(NULL, "fips"))
+		return true;
+
+	ERR_clear_error();
+	return false;
+}
+
 #endif /* OpenSSL version >= 3.0 */
 
 void openssl_load_legacy_provider(void)
@@ -242,7 +258,7 @@ static void openssl_load_default_provider_if_fips(void)
 	if (openssl_default_provider)
 		return;
 
-	if (!OSSL_PROVIDER_available(NULL, "fips"))
+	if (!openssl_fips_provider_available())
 		return;
 
 	wpa_printf(MSG_DEBUG,
@@ -1092,7 +1108,7 @@ err:
 	wpabuf_free(*publ);
 	*publ = NULL;
 
-	if (OSSL_PROVIDER_available(NULL, "fips")) {
+	if (openssl_fips_provider_available()) {
 		openssl_disable_fips();
 		openssl_load_default_provider_if_fips();
 		propquery = "provider!=fips";
@@ -1609,7 +1625,7 @@ static int openssl_hmac_vector(char *digest, const u8 *key,
 	if (os_strcmp(digest, "MD5") == 0) {
 		openssl_need_md5();
 		property_query = "provider!=fips";
-	} else if (key_len < 14 && OSSL_PROVIDER_available(NULL, "fips")) {
+	} else if (key_len < 14 && openssl_fips_provider_available()) {
 		/* Need to use non-FIPS provider in OpenSSL to handle cases
 		 * where HMAC is used with salt that is less than 112 bits
 		 * instead of the HMAC uses with an actual key. */
@@ -3785,7 +3801,10 @@ struct wpabuf * crypto_ec_key_get_ecprivate_key(struct crypto_ec_key *key,
 	ctx = OSSL_ENCODER_CTX_new_for_pkey(pkey, selection, "DER",
 					    "type-specific", NULL);
 	if (!ctx || OSSL_ENCODER_to_data(ctx, &pdata, &pdata_len) != 1) {
-		wpa_printf(MSG_INFO, "OpenSSL: OSSL_ENCODER failed: %s",
+		/* Callers such as dpp_debug_print_key() try this on public-only
+		 * keys and fall back to the public key encoding, so a failure
+		 * here is not necessarily an error. */
+		wpa_printf(MSG_DEBUG, "OpenSSL: OSSL_ENCODER failed: %s",
 			   ERR_error_string(ERR_get_error(), NULL));
 		OSSL_ENCODER_CTX_free(ctx);
 		EVP_PKEY_free(copy);

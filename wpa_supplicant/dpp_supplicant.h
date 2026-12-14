@@ -12,6 +12,7 @@
 #define DPP_SUPPLICANT_H
 
 enum dpp_status_error;
+enum offchannel_send_action_result;
 
 int wpas_dpp_qr_code(struct wpa_supplicant *wpa_s, const char *cmd);
 int wpas_dpp_bootstrap_gen(struct wpa_supplicant *wpa_s, const char *cmd);
@@ -32,13 +33,14 @@ void wpas_dpp_cancel_remain_on_channel_cb(struct wpa_supplicant *wpa_s,
 void wpas_dpp_tx_wait_expire(struct wpa_supplicant *wpa_s);
 void wpas_dpp_rx_action(struct wpa_supplicant *wpa_s, const u8 *src,
 			const u8 *buf, size_t len, unsigned int freq,
-			unsigned int freq_offset);
+			unsigned int freq_offset, int ssi_signal);
 int wpas_dpp_configurator_sign(struct wpa_supplicant *wpa_s, const char *cmd);
 int wpas_dpp_pkex_add(struct wpa_supplicant *wpa_s, const char *cmd);
 int wpas_dpp_pkex_remove(struct wpa_supplicant *wpa_s, const char *id);
 void wpas_dpp_stop(struct wpa_supplicant *wpa_s);
 int wpas_dpp_init(struct wpa_supplicant *wpa_s);
 void wpas_dpp_deinit(struct wpa_supplicant *wpa_s);
+bool wpas_dpp_akm_supported(struct wpa_supplicant *wpa_s);
 int wpas_dpp_check_connect(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 			   struct wpa_bss *bss);
 int wpas_dpp_controller_start(struct wpa_supplicant *wpa_s, const char *cmd);
@@ -52,5 +54,14 @@ int wpas_dpp_ca_set(struct wpa_supplicant *wpa_s, const char *cmd);
 int wpas_dpp_conf_set(struct wpa_supplicant *wpa_s, const char *cmd);
 int wpas_dpp_push_button(struct wpa_supplicant *wpa_s, const char *cmd);
 void wpas_dpp_push_button_stop(struct wpa_supplicant *wpa_s);
+bool wpas_dpp_defer_connection(struct wpa_supplicant *wpa_s);
+bool wpas_dpp_own_scan(struct wpa_supplicant *wpa_s);
+#ifdef CONFIG_TESTING_OPTIONS
+int wpas_dpp_test_set_fault(const char *value, u32 *types,
+			    unsigned int *delay_ms);
+int wpas_dpp_test_tx_status(struct wpa_supplicant *wpa_s, const u8 *dst,
+			    const u8 *data, size_t data_len,
+			    enum offchannel_send_action_result *result);
+#endif /* CONFIG_TESTING_OPTIONS */
 
 #endif /* DPP_SUPPLICANT_H */

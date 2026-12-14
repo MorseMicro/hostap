@@ -606,6 +606,12 @@ static int wpa_supplicant_conf_ap(struct wpa_supplicant *wpa_s,
 
 	if (wpa_key_mgmt_wpa_psk(ssid->key_mgmt))
 		bss->wpa = ssid->proto;
+
+#ifdef CONFIG_OWE
+	if (ssid->key_mgmt == WPA_KEY_MGMT_OWE)
+		bss->wpa = ssid->proto;
+#endif /* CONFIG_OWE */
+
 	if (ssid->key_mgmt == DEFAULT_KEY_MGMT)
 		bss->wpa_key_mgmt = WPA_KEY_MGMT_PSK;
 	else

@@ -747,17 +747,16 @@ dpp_auth_req_rx(struct dpp_global *dpp, void *msg_ctx, u8 dpp_allowed_roles,
 		}
 
 		neg_freq_khz = ieee80211_chan_to_freq_khz(NULL, channel[0], channel[1]);
+		if (neg_freq_khz < 0) {
+			dpp_auth_fail(auth, "Unsupported Channel attribute value");
+			goto fail;
+		}
 		neg_freq = neg_freq_khz / 1000;
 		neg_freq_offset = neg_freq_khz % 1000;
 		wpa_printf(MSG_DEBUG,
 			   "DPP: Initiator requested different channel for negotiation: "
 			   "op_class=%u channel=%u --> freq=%d, freq_offset=%d",
 			   channel[0], channel[1], neg_freq, neg_freq_offset);
-		if (neg_freq < 0) {
-			dpp_auth_fail(auth,
-				      "Unsupported Channel attribute value");
-			goto fail;
-		}
 
 		if (auth->curr_freq != (unsigned int) neg_freq ||
 			  auth->curr_freq_offset != (unsigned int) neg_freq_offset) {
@@ -850,7 +849,7 @@ dpp_auth_req_rx(struct dpp_global *dpp, void *msg_ctx, u8 dpp_allowed_roles,
 	switch (auth->i_capab & DPP_CAPAB_ROLE_MASK) {
 	case DPP_CAPAB_ENROLLEE:
 		if (!(dpp_allowed_roles & DPP_CAPAB_CONFIGURATOR)) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Local policy does not allow Configurator role");
 			goto not_compatible;
 		}
@@ -859,7 +858,7 @@ dpp_auth_req_rx(struct dpp_global *dpp, void *msg_ctx, u8 dpp_allowed_roles,
 		break;
 	case DPP_CAPAB_CONFIGURATOR:
 		if (!(dpp_allowed_roles & DPP_CAPAB_ENROLLEE)) {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Local policy does not allow Enrollee role");
 			goto not_compatible;
 		}
@@ -874,7 +873,7 @@ dpp_auth_req_rx(struct dpp_global *dpp, void *msg_ctx, u8 dpp_allowed_roles,
 			wpa_printf(MSG_DEBUG, "DPP: Acting as Configurator");
 			auth->configurator = 1;
 		} else {
-			wpa_printf(MSG_DEBUG,
+			wpa_printf(MSG_INFO,
 				   "DPP: Local policy does not allow Configurator/Enrollee role");
 			goto not_compatible;
 		}
@@ -949,7 +948,7 @@ int dpp_notify_new_qr_code(struct dpp_authentication *auth,
 		      SHA256_MAC_LEN) != 0)
 		return 0;
 
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_INFO,
 		   "DPP: New scanned QR Code has matching public key that was needed to continue DPP Authentication exchange with "
 		   MACSTR, MAC2STR(auth->peer_mac_addr));
 	auth->peer_bi = peer_bi;
@@ -1386,6 +1385,8 @@ dpp_auth_resp_rx_status(struct dpp_authentication *auth, const u8 *hdr,
 	if (status == DPP_STATUS_NOT_COMPATIBLE) {
 		wpa_msg(auth->msg_ctx, MSG_INFO, DPP_EVENT_NOT_COMPATIBLE
 			"r-capab=0x%02x", auth->r_capab);
+		dpp_session_end(auth->msg_ctx, &auth->sess,
+				DPP_RESULT_AUTH_ROLE_MISMATCH);
 	} else if (status == DPP_STATUS_RESPONSE_PENDING) {
 		u8 role = auth->r_capab & DPP_CAPAB_ROLE_MASK;
 

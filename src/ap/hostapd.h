@@ -78,6 +78,7 @@ struct hapd_interfaces {
 
 #ifdef CONFIG_DPP
 	struct dpp_global *dpp;
+	struct dpp_session dpp_pb_sess;
 #ifdef CONFIG_DPP3
 	struct os_reltime dpp_pb_time;
 	struct os_reltime dpp_pb_announce_time;
@@ -86,7 +87,6 @@ struct hapd_interfaces {
 	u8 dpp_pb_c_nonce[DPP_MAX_NONCE_LEN];
 	u8 dpp_pb_resp_hash[SHA256_MAC_LEN];
 	struct os_reltime dpp_pb_last_resp;
-	bool dpp_pb_result_indicated;
 	char *dpp_pb_cmd;
 #endif /* CONFIG_DPP3 */
 #endif /* CONFIG_DPP */
@@ -456,6 +456,10 @@ struct hostapd_data {
 #ifdef CONFIG_DPP
 	int dpp_init_done;
 	struct dpp_authentication *dpp_auth;
+	/* Hold the dpp session for a chirp (no 'real' session yet). */
+	struct dpp_session dpp_chirp_sess;
+	/* Hold the dpp session between a PKEX and authentication. */
+	struct dpp_session dpp_handover_sess;
 	u8 dpp_allowed_roles;
 	int dpp_qr_mutual;
 	int dpp_auth_ok_on_ack;

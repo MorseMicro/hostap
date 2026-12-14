@@ -907,6 +907,13 @@ static int wpa_supplicant_ctrl_iface_set(struct wpa_supplicant *wpa_s,
 		wpa_s->dpp_discard_public_action = atoi(value);
 	} else if (os_strcasecmp(cmd, "dpp_test") == 0) {
 		dpp_test = atoi(value);
+	} else if (os_strcasecmp(cmd, "dpp_test_tx_noack") == 0) {
+		ret = wpas_dpp_test_set_fault(value, &wpa_s->dpp_test_tx_noack,
+					      NULL);
+	} else if (os_strcasecmp(cmd, "dpp_test_tx_status_delay") == 0) {
+		ret = wpas_dpp_test_set_fault(
+			value, &wpa_s->dpp_test_tx_status_delay,
+			&wpa_s->dpp_test_tx_status_delay_ms);
 #endif /* CONFIG_DPP */
 	} else if (os_strcasecmp(cmd, "eapol_2_key_info_set_mask") == 0) {
 		wpa_s->eapol_2_key_info_set_mask = strtoul(value, NULL, 0x10);
@@ -3126,6 +3133,13 @@ static char * wpa_supplicant_wps_ie_txt(struct wpa_supplicant *wpa_s,
 #endif /* CONFIG_WPS */
 }
 
+#ifdef CONFIG_MORSE_WORLD_SCAN
+/* Return True if doing a worldwide scan */
+static bool scan_result_show_country(struct wpa_supplicant *wpa_s)
+{
+	return wpa_s->conf->country[0] == '0' && wpa_s->conf->country[1] == '0';
+}
+#endif /* CONFIG_MORSE_WORLD_SCAN */
 
 /* Format one result on one text line into a buffer. */
 static int wpa_supplicant_ctrl_iface_scan_result(
@@ -3135,6 +3149,9 @@ static int wpa_supplicant_ctrl_iface_scan_result(
 	char *pos, *end;
 	int ret;
 	const u8 *ie, *ie2, *p2p, *mesh, *owe, *rsnxe;
+#ifdef CONFIG_MORSE_WORLD_SCAN
+	const u8 *country;
+#endif /* CONFIG_MORSE_WORLD_SCAN */
 
 	mesh = wpa_bss_get_ie(bss, WLAN_EID_MESH_ID);
 	p2p = wpa_bss_get_vendor_ie(bss, P2P_IE_VENDOR_TYPE);
@@ -3278,11 +3295,38 @@ static int wpa_supplicant_ctrl_iface_scan_result(
 		pos += ret;
 	}
 
+#ifdef CONFIG_MORSE_WORLD_SCAN
+	if (scan_result_show_country(wpa_s)) {
+		country = wpa_bss_get_ie(bss, WLAN_EID_COUNTRY);
+		if (!country)
+			country = wpa_bss_get_ie_beacon(bss, WLAN_EID_COUNTRY);
+	} else {
+		country = NULL;
+	}
+#endif /* CONFIG_MORSE_WORLD_SCAN */
+
 	ret = os_snprintf(pos, end - pos, "\t%s",
 			  wpa_ssid_txt(bss->ssid, bss->ssid_len));
 	if (os_snprintf_error(end - pos, ret))
 		return -1;
 	pos += ret;
+
+#ifdef CONFIG_MORSE_WORLD_SCAN
+	if (country) {
+		ret = os_snprintf(pos, end - pos, "\t");
+		if (os_snprintf_error(end - pos, ret))
+			return -1;
+		pos += ret;
+
+		if (country[1] >= 2) {
+			ret = os_snprintf(pos, end - pos, "[%c%c]",
+					  country[2], country[3]);
+			if (os_snprintf_error(end - pos, ret))
+				return -1;
+			pos += ret;
+		}
+	}
+#endif /* CONFIG_MORSE_WORLD_SCAN */
 
 	ret = os_snprintf(pos, end - pos, "\n");
 	if (os_snprintf_error(end - pos, ret))
@@ -3302,8 +3346,14 @@ static int wpa_supplicant_ctrl_iface_scan_results(
 
 	pos = buf;
 	end = buf + buflen;
+#ifdef CONFIG_MORSE_WORLD_SCAN
+	ret = os_snprintf(pos, end - pos,
+			  "bssid / frequency / signal level / flags / ssid%s\n",
+			  scan_result_show_country(wpa_s) ? " / country" : "");
+#else /* CONFIG_MORSE_WORLD_SCAN */
 	ret = os_snprintf(pos, end - pos, "bssid / frequency / signal level / "
 			  "flags / ssid\n");
+#endif /* CONFIG_MORSE_WORLD_SCAN */
 	if (os_snprintf_error(end - pos, ret))
 		return pos - buf;
 	pos += ret;

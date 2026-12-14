@@ -21,7 +21,7 @@
 #endif
 
 #define MORSE_CMD_SEMVER_MAJOR 57
-#define MORSE_CMD_SEMVER_MINOR 20
+#define MORSE_CMD_SEMVER_MINOR 31
 #define MORSE_CMD_SEMVER_PATCH 0
 
 #define MORSE_CMD_TYPE_REQ  BIT(0)
@@ -43,16 +43,17 @@ enum morse_cmd_id {
 	MORSE_CMD_ID_SET_KEEP_ALIVE_OFFLOAD = 0x0033,
 
 	/* Driver commands starting at 0xA000 */
-	MORSE_CMD_ID_DRIVER_START	    = 0xA000,
-	MORSE_CMD_ID_SET_S1G_OP_CLASS	    = 0xA007,
-	MORSE_CMD_ID_SET_TWT_CONF	    = 0xA010,
-	MORSE_CMD_ID_SET_ECSA_S1G_INFO	    = 0xA012,
-	MORSE_CMD_ID_CAC		    = 0xA014,
-	MORSE_CMD_ID_MBSSID		    = 0xA016,
-	MORSE_CMD_ID_SET_MESH_CONFIG	    = 0xA018,
-	MORSE_CMD_ID_SET_MCBA_CONF	    = 0xA019,
-	MORSE_CMD_ID_DYNAMIC_PEERING_CONFIG = 0xA020,
-	MORSE_CMD_ID_CONFIG_RAW		    = 0xA021,
+	MORSE_CMD_ID_DRIVER_START	      = 0xA000,
+	MORSE_CMD_ID_SET_S1G_OP_CLASS	      = 0xA007,
+	MORSE_CMD_ID_SET_TWT_CONF	      = 0xA010,
+	MORSE_CMD_ID_SET_ECSA_S1G_INFO	      = 0xA012,
+	MORSE_CMD_ID_CAC		      = 0xA014,
+	MORSE_CMD_ID_MBSSID		      = 0xA016,
+	MORSE_CMD_ID_SET_MESH_CONFIG	      = 0xA018,
+	MORSE_CMD_ID_SET_MCBA_CONF	      = 0xA019,
+	MORSE_CMD_ID_DYNAMIC_PEERING_CONFIG   = 0xA020,
+	MORSE_CMD_ID_CONFIG_RAW		      = 0xA021,
+	MORSE_CMD_ID_SET_S1G_PRIM_CHAN_PARAMS = 0xA023,
 	MORSE_CMD_ID_DRIVER_END,
 
 	/* The get/set parameter command at 0x003E */
@@ -795,6 +796,23 @@ struct morse_cmd_req_config_raw {
 	u8 variable[];
 } __attribute__((packed));
 
+/**
+ * struct morse_cmd_req_set_s1g_prim_chan_params - request message for SET_S1G_PRIM_CHAN_PARAMS
+ */
+struct morse_cmd_req_set_s1g_prim_chan_params {
+	struct morse_cmd_header hdr;
+	u8 bw_mhz;
+	u8 chan_idx;
+} __attribute__((packed));
+
+/**
+ * struct morse_cmd_resp_set_s1g_prim_chan_params - response message for SET_S1G_PRIM_CHAN_PARAMS
+ */
+struct morse_cmd_resp_set_s1g_prim_chan_params {
+	struct morse_cmd_header hdr;
+	le32 status;
+} __attribute__((packed));
+
 #define MORSE_CMD_HOST_BLOCK_TX_FRAMES BIT(0)
 #define MORSE_CMD_HOST_BLOCK_TX_CMD    BIT(1)
 
@@ -827,6 +845,13 @@ enum morse_cmd_slow_clock_mode {
  * @MORSE_CMD_PARAM_ID_SCAN_INTERVAL_LIMIT_S: Maximum interval between scans when reconnecting
  *                                            (FullMAC only).
  * @MORSE_CMD_PARAM_ID_AMPDU_FEEDBACK: Enable/Disable feedback for each MPDU in an AMPDU.
+ * @MORSE_CMD_PARAM_ID_DTIM_EARLY_WAKE: Enable/disable DTIM dynamic early wake for the next TBTT
+ *                                      receive.
+ * @MORSE_CMD_PARAM_ID_TX_STATUS_FLUSH_TIMEOUT_MS: Maximum time that a TX status is held before it
+ *                                                 is flushed.
+ * @MORSE_CMD_PARAM_ID_TX_STATUS_FLUSH_AIRTIME_US: Cumulative airtime (represented by buffered TX
+ *                                                 statuses) that will trigger a flush. Zero to
+ *                                                 disable.
  */
 enum morse_cmd_param_id {
 	MORSE_CMD_PARAM_ID_MAX_TRAFFIC_DELIVERY_WAIT_US	  = 0,
@@ -870,8 +895,16 @@ enum morse_cmd_param_id {
 	/** Maximum interval between scans when reconnecting (FullMAC only). */
 	MORSE_CMD_PARAM_ID_SCAN_INTERVAL_LIMIT_S = 36,
 	/** Enable/Disable feedback for each MPDU in an AMPDU. */
-	MORSE_CMD_PARAM_ID_AMPDU_FEEDBACK = 37,
-	MORSE_CMD_PARAM_ID_LAST		  = 38,
+	MORSE_CMD_PARAM_ID_AMPDU_FEEDBACK      = 37,
+	MORSE_CMD_PARAM_ID_TRAFFIC_CONTROL_INT = 38,
+	/** Enable/disable DTIM dynamic early wake for the next TBTT receive. */
+	MORSE_CMD_PARAM_ID_DTIM_EARLY_WAKE	   = 39,
+	MORSE_CMD_PARAM_ID_DROP_GROUP_ADDR_TRAFFIC = 40,
+	/** Maximum time that a TX status is held before it is flushed. */
+	MORSE_CMD_PARAM_ID_TX_STATUS_FLUSH_TIMEOUT_MS = 41,
+	/** Cumulative airtime (represented by buffered TX statuses) that will trigger a flush. Zero to disable. */
+	MORSE_CMD_PARAM_ID_TX_STATUS_FLUSH_AIRTIME_US = 42,
+	MORSE_CMD_PARAM_ID_LAST			      = 43,
 };
 
 /**

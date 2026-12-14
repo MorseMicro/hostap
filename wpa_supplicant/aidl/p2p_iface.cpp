@@ -146,7 +146,7 @@ static int setScanFreq(struct wpa_supplicant *wpa_s, struct wpa_driver_scan_para
 	int freq, int operating_freq)
 {
 	int frequency = operating_freq ? operating_freq : freq;
-	if (disabled_freq(wpa_s, frequency)) {
+	if (disabled_freq(wpa_s, frequency, 0)) {
 		wpa_printf(MSG_ERROR,
 				"P2P: freq %d is not supported for a client.", frequency);
 		return -1;

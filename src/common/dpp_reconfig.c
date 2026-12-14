@@ -215,7 +215,7 @@ dpp_configurator_build_own_connector(struct dpp_configurator *conf,
 	json_value_sep(dppcon);
 	if (dpp_build_jwk(dppcon, "netAccessKey", conf->connector_key, NULL,
 			  curve) < 0) {
-		wpa_printf(MSG_DEBUG, "DPP: Failed to build netAccessKey JWK");
+		wpa_printf(MSG_INFO, "DPP: Failed to build netAccessKey JWK");
 		goto fail;
 	}
 	json_end_object(dppcon);
@@ -247,7 +247,7 @@ dpp_reconfig_init(struct dpp_global *dpp, void *msg_ctx,
 
 	curve = dpp_get_curve_ike_group(group);
 	if (!curve) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unsupported group %u - cannot reconfigure",
 			   group);
 		return NULL;
@@ -456,7 +456,7 @@ dpp_reconfig_auth_req_rx(struct dpp_global *dpp, void *msg_ctx,
 	trans_id = dpp_get_attr(attr_start, attr_len, DPP_ATTR_TRANSACTION_ID,
 			       &trans_id_len);
 	if (!trans_id || trans_id_len != 1) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Peer did not include Transaction ID");
 		goto fail;
 	}
@@ -464,7 +464,7 @@ dpp_reconfig_auth_req_rx(struct dpp_global *dpp, void *msg_ctx,
 	version = dpp_get_attr(attr_start, attr_len, DPP_ATTR_PROTOCOL_VERSION,
 			       &version_len);
 	if (!version || version_len < 1 || version[0] < 2) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Missing or invalid Protocol Version attribute");
 		goto fail;
 	}
@@ -472,7 +472,7 @@ dpp_reconfig_auth_req_rx(struct dpp_global *dpp, void *msg_ctx,
 	i_connector = dpp_get_attr(attr_start, attr_len, DPP_ATTR_CONNECTOR,
 			       &i_connector_len);
 	if (!i_connector) {
-		wpa_printf(MSG_DEBUG, "DPP: Missing I-Connector attribute");
+		wpa_printf(MSG_INFO, "DPP: Missing I-Connector attribute");
 		goto fail;
 	}
 	wpa_hexdump_ascii(MSG_DEBUG, "DPP: I-Connector",
@@ -481,7 +481,7 @@ dpp_reconfig_auth_req_rx(struct dpp_global *dpp, void *msg_ctx,
 	c_nonce = dpp_get_attr(attr_start, attr_len,
 			       DPP_ATTR_CONFIGURATOR_NONCE, &c_nonce_len);
 	if (!c_nonce || c_nonce_len > DPP_MAX_NONCE_LEN) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Missing or invalid C-nonce attribute");
 		goto fail;
 	}
@@ -490,7 +490,7 @@ dpp_reconfig_auth_req_rx(struct dpp_global *dpp, void *msg_ctx,
 	res = dpp_check_signed_connector(&info, csign_key, csign_key_len,
 					 i_connector, i_connector_len);
 	if (res != DPP_STATUS_OK) {
-		wpa_printf(MSG_DEBUG, "DPP: Invalid I-Connector");
+		wpa_printf(MSG_INFO, "DPP: Invalid I-Connector");
 		goto fail;
 	}
 
@@ -498,7 +498,7 @@ dpp_reconfig_auth_req_rx(struct dpp_global *dpp, void *msg_ctx,
 	own_root = dpp_parse_own_connector(own_connector);
 	if (!root || !own_root ||
 	    !dpp_connector_match_groups(own_root, root, true)) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: I-Connector does not include compatible group netrole with own connector");
 		goto fail;
 	}
@@ -506,14 +506,14 @@ dpp_reconfig_auth_req_rx(struct dpp_global *dpp, void *msg_ctx,
 	token = json_get_member(root, "expiry");
 	if (token && token->type == JSON_STRING &&
 	    dpp_key_expired(token->string, NULL)) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: I-Connector (netAccessKey) has expired");
 		goto fail;
 	}
 
 	token = json_get_member(root, "netAccessKey");
 	if (!token || token->type != JSON_OBJECT) {
-		wpa_printf(MSG_DEBUG, "DPP: No netAccessKey object found");
+		wpa_printf(MSG_INFO, "DPP: No netAccessKey object found");
 		goto fail;
 	}
 
@@ -539,7 +539,7 @@ dpp_reconfig_auth_req_rx(struct dpp_global *dpp, void *msg_ctx,
 		goto fail;
 
 	if (c_nonce_len != auth->curve->nonce_len) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "DPP: Unexpected C-nonce length %u (curve nonce len %zu)",
 			   c_nonce_len, auth->curve->nonce_len);
 		goto fail;

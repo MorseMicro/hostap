@@ -1834,7 +1834,8 @@ static void hostapd_action_rx(struct hostapd_data *hapd,
 		pos = mgmt->u.action.u.vs_public_action.oui;
 		end = drv_mgmt->frame + drv_mgmt->frame_len;
 		hostapd_dpp_rx_action(hapd, mgmt->sa, pos, end - pos,
-				      drv_mgmt->freq);
+				      drv_mgmt->freq,
+				      drv_mgmt->ssi_signal);
 		return;
 	}
 #endif /* CONFIG_DPP */

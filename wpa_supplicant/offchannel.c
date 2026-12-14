@@ -15,6 +15,7 @@
 #include "p2p_supplicant.h"
 #include "driver_i.h"
 #include "offchannel.h"
+#include "dpp_supplicant.h"
 
 
 
@@ -210,6 +211,11 @@ void offchannel_send_action_tx_status(
 				wpa_s->pending_action_tx);
 		return;
 	}
+
+#if defined(CONFIG_DPP) && defined(CONFIG_TESTING_OPTIONS)
+	if (wpas_dpp_test_tx_status(wpa_s, dst, data, data_len, &result))
+		return;
+#endif /* CONFIG_DPP && CONFIG_TESTING_OPTIONS */
 
 	wpa_printf(MSG_DEBUG,
 		   "Off-channel: Delete matching pending action frame (dst="

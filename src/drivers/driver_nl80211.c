@@ -15409,6 +15409,60 @@ static int nl80211_set_s1g_op_class(void *priv, u8 opclass, u8 prim_opclass)
 	return ret;
 }
 
+static int nl80211_set_s1g_prim_chan_params(void *priv, u8 pri_bw_mhz, u8 pri_1mhz_chan_idx)
+{
+	struct i802_bss *bss = priv;
+	struct wpa_driver_nl80211_data *drv = bss->drv;
+	struct morse_cmd_req_set_s1g_prim_chan_params req;
+	struct morse_cmd_resp_set_s1g_prim_chan_params *resp;
+	struct wpabuf *reply;
+	s32 status;
+	int ret;
+
+	if (!drv)
+		return -ENODEV;
+
+	os_memset(&req, 0, sizeof(req));
+	req.hdr.message_id = host_to_le16(MORSE_CMD_ID_SET_S1G_PRIM_CHAN_PARAMS);
+	req.hdr.len = host_to_le16((u16)(sizeof(req) - sizeof(req.hdr)));
+	req.hdr.flags = host_to_le16(MORSE_CMD_TYPE_REQ);
+
+	req.bw_mhz = pri_bw_mhz;
+	req.chan_idx = pri_1mhz_chan_idx;
+
+	reply = wpabuf_alloc(sizeof(*resp));
+	if (!reply) {
+		wpa_printf(MSG_ERROR, "Failed to allocate wpa buffer");
+		return -ENOMEM;
+	}
+
+	ret = morse_send_message_with_resp(drv, &req, sizeof(req), reply);
+	if (ret) {
+		wpa_printf(MSG_ERROR,
+			   "nl80211: Morse set_s1g_prim_chan_params command failed: ret=%d",
+			   ret);
+		goto out;
+	}
+
+	if (wpabuf_len(reply) < sizeof(*resp)) {
+		ret = -EINVAL;
+		goto out;
+	}
+
+	resp = (void *) wpabuf_head(reply);
+	status = le_to_host32(resp->status);
+	if (status) {
+		wpa_printf(MSG_DEBUG,
+			   "nl80211: Morse set_s1g_prim_chan_params rejected: status=%d",
+			   status);
+		ret = (status < 0) ? status : -EOPNOTSUPP;
+	}
+
+out:
+	wpabuf_free(reply);
+	return ret;
+}
+
 static int nl80211_set_s1g_channel(void *priv, int oper_freq,
 					     int oper_chwidth, u8 prim_chwidth,
 					     u8 prim_1mhz_ch_idx)
@@ -16206,6 +16260,7 @@ const struct wpa_driver_ops wpa_driver_nl80211_ops = {
 #endif
 #ifdef CONFIG_DRIVER_NL80211_MORSE
 	.set_s1g_op_class = nl80211_set_s1g_op_class,
+	.set_s1g_prim_chan_params = nl80211_set_s1g_prim_chan_params,
 	.set_s1g_channel = nl80211_set_s1g_channel,
 	.set_ecsa_parameters = nl80211_set_ecsa_parameters,
 #ifdef CONFIG_MORSE_KEEP_ALIVE_OFFLOAD

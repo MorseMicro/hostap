@@ -251,6 +251,8 @@ struct hostapd_tx_queue_params {
 int hostapd_config_tx_queue(struct hostapd_tx_queue_params queue[],
 			    const char *name, const char *val);
 enum hostapd_hw_mode ieee80211_freq_to_chan(int freq, u8 *channel);
+int ieee80211_freq_to_display_chan(unsigned int freq, unsigned int freq_offset,
+				   const char *country);
 int ieee80211_chan_to_freq(const char *country, u8 op_class, u8 chan);
 int ieee80211_chan_to_freq_khz(const char *country, u8 op_class, u8 chan);
 enum hostapd_hw_mode

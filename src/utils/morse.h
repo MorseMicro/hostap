@@ -22,7 +22,7 @@ struct wpa_supplicant;
 /** The maximum number of country codes that can be assigned to an S1G class */
 #define COUNTRY_CODE_MAX (50)
 #define COUNTRY_CODE_LEN (2)
-#define S1G_CHAN_COUNT (97)	/* JP850 chan 96 is the highest of any regulatory */
+#define S1G_CHAN_COUNT (169)	/* TW chan 168 is the highest of any regulatory */
 #define S1G_CHAN_MIN (1L)
 #define S1G_CHAN_MAX (S1G_CHAN_COUNT - 1L)
 
@@ -216,6 +216,10 @@ enum morse_dot11ah_region {
 	MORSE_SV,
 	MORSE_HT,
 	MORSE_UY,
+	MORSE_TW,
+#ifdef CONFIG_MORSE_WORLD_SCAN
+	MORSE_WORLD,
+#endif /* CONFIG_MORSE_WORLD_SCAN */
 	REGION_UNSET = 0xFF,
 };
 

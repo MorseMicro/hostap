@@ -62,7 +62,7 @@ static void gas_server_response_timeout(void *eloop_ctx, void *user_ctx)
 {
 	struct gas_server_response *response = eloop_ctx;
 
-	wpa_printf(MSG_DEBUG, "GAS: Response @%p timeout for " MACSTR
+	wpa_printf(MSG_INFO, "GAS: Response @%p timeout for " MACSTR
 		   " (dialog_token=%u freq=%d frag_id=%u sent=%lu/%lu) - drop pending data",
 		   response, MAC2STR(response->dst), response->dialog_token,
 		   response->freq, response->frag_id,
@@ -181,14 +181,14 @@ gas_server_rx_initial_req(struct gas_server *gas, const u8 *da, const u8 *sa,
 	end = data + len;
 
 	if (end - pos < 2 || pos[0] != WLAN_EID_ADV_PROTO) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "GAS: No Advertisement Protocol element found");
 		return -1;
 	}
 	pos++;
 	adv_proto_len = *pos++;
 	if (end - pos < adv_proto_len || adv_proto_len < 2) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "GAS: Truncated Advertisement Protocol element");
 		return -1;
 	}
@@ -199,13 +199,13 @@ gas_server_rx_initial_req(struct gas_server *gas, const u8 *da, const u8 *sa,
 		    adv_proto, adv_proto_len);
 
 	if (end - pos < 2) {
-		wpa_printf(MSG_DEBUG, "GAS: No Query Request Length field");
+		wpa_printf(MSG_INFO, "GAS: No Query Request Length field");
 		return -1;
 	}
 	query_req_len = WPA_GET_LE16(pos);
 	pos += 2;
 	if (end - pos < query_req_len) {
-		wpa_printf(MSG_DEBUG, "GAS: Truncated Query Request field");
+		wpa_printf(MSG_INFO, "GAS: Truncated Query Request field");
 		return -1;
 	}
 	query_req = pos;
@@ -259,7 +259,7 @@ gas_server_rx_initial_req(struct gas_server *gas, const u8 *da, const u8 *sa,
 		return 0;
 	}
 
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_INFO,
 		   "GAS: No registered handler for the requested Advertisement Protocol ID");
 	gas_server_free_response(response);
 	return -1;
@@ -360,7 +360,7 @@ gas_server_rx_comeback_req(struct gas_server *gas, const u8 *da, const u8 *sa,
 		return 0;
 	}
 
-	wpa_printf(MSG_DEBUG, "GAS: No pending GAS response for " MACSTR
+	wpa_printf(MSG_INFO, "GAS: No pending GAS response for " MACSTR
 		   " (dialog token %u)", MAC2STR(sa), dialog_token);
 	return -1;
 }
@@ -433,7 +433,7 @@ static void gas_server_handle_tx_status(struct gas_server_response *response,
 	}
 
 	if (!ack)
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_INFO,
 			   "GAS: No ACK received - drop pending entry");
 	else
 		wpa_printf(MSG_DEBUG,
@@ -478,7 +478,7 @@ void gas_server_tx_status(struct gas_server *gas, const u8 *dst, const u8 *data,
 		return;
 	}
 
-	wpa_printf(MSG_DEBUG, "GAS: No pending response matches TX status");
+	wpa_printf(MSG_INFO, "GAS: No pending response matches TX status");
 }
 
 

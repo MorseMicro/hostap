@@ -5666,6 +5666,15 @@ struct wpa_driver_ops {
 	int (*set_s1g_op_class)(void *priv, u8 opclass, u8 prim_opclass);
 
 	/**
+	 * set_s1g_prim_chan_params - Set S1G primary channel parameters
+	 * @priv: Private driver interface data
+	 * @pri_bw_mhz: Primary channel width in MHz
+	 * @pri_1mhz_chan_idx: Primary 1MHz channel index
+	 * Returns 0 on success, -1 on failure
+	 */
+	int (*set_s1g_prim_chan_params)(void *priv, u8 pri_bw_mhz, u8 pri_1mhz_chan_idx);
+
+	/**
 	 * set_channel - Set channel parameters
 	 * @priv: Private driver interface data
 	 * @oper_freq: Operating center frequency in kHz
